@@ -13,7 +13,8 @@ const state = {
   rounds: [],
   editingPlayer: null,
   currentMatch: null,
-  draft: { picked: [], history: [] }
+  draft: { picked: [], history: [] },
+  hasPrize: false
 };
 
 const SUITS = ["picche", "cuori", "fiori", "quadri"];
@@ -24,6 +25,9 @@ const isAdmin = () => state.profile?.role === "admin" && state.profile?.approved
 const show = id => $(id).classList.remove("hidden");
 const hide = id => $(id).classList.add("hidden");
 const playerName = id => state.players.find(p => p.id === id)?.name || "Giocatore eliminato";
+const euro = cents => (cents / 100).toLocaleString("it-IT", {
+  style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0
+});
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 let toastTimer;
@@ -152,9 +156,11 @@ async function fetchAll(makeQuery) {
 }
 
 async function loadAll() {
-  const [p, t] = await Promise.all([
+  const [p, t, prize] = await Promise.all([
     fetchAll(() => sb.from("players").select("*").order("name").order("id")),
-    fetchAll(() => sb.from("tournaments").select("*").order("created_at", { ascending: false }).order("id"))
+    fetchAll(() => sb.from("tournaments").select("*").order("created_at", { ascending: false }).order("id")),
+    // La colonna esiste solo dopo aver eseguito supabase/montepremi.sql.
+    sb.from("tournaments").select("prize").limit(1)
   ]);
 
   if (p.error || t.error) {
@@ -164,6 +170,7 @@ async function loadAll() {
 
   state.players = p.data;
   state.tournaments = t.data;
+  state.hasPrize = !prize.error;
   renderPlayers();
   renderTournaments();
 }
@@ -256,6 +263,7 @@ onSubmit("player-form", async () => {
 
 /* ---------- Nuovo torneo ---------- */
 
+let draftPrize;
 const isFixed = () => document.querySelector("[name=t-pairs]:checked").value === "fixed";
 
 $("new-tournament").onclick = async () => {
@@ -268,6 +276,7 @@ $("new-tournament").onclick = async () => {
   const today = new Date();
   $("t-date").value = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
     .map(n => String(n).padStart(2, "0")).join("-");
+  draftPrize = prizeFields("t-prize", null, () => state.draft.picked.length);
   renderDraft();
   $("tournament-dialog").showModal();
 };
@@ -298,6 +307,7 @@ function renderDraft() {
 
   renderCouples();
   renderSummary();
+  draftPrize.refresh();
 }
 
 function renderCouples() {
@@ -383,6 +393,7 @@ $("t-draw-pairs").onclick = () => {
 onSubmit("tournament-form", async () => {
   const { picked, history } = state.draft;
   const fixed = isFixed();
+  const prize = draftPrize.read();
   const { order, rounds } = Sorteggio.drawTournament({
     players: picked, fixed, rounds: Number($("t-rounds").value), history
   });
@@ -397,11 +408,143 @@ onSubmit("tournament-form", async () => {
   });
   if (error) return toast(error.message);
 
+  const saved = prize ? await sb.from("tournaments").update({ prize }).eq("id", id) : {};
   $("tournament-dialog").close();
   await loadAll();
   await openTournament(id);
-  toast("Tavoli sorteggiati");
+  toast(saved.error
+    ? `Tavoli sorteggiati, ma il montepremi non è stato salvato: ${saved.error.message}`
+    : "Tavoli sorteggiati");
 });
+
+/* ---------- Montepremi ---------- */
+
+/** Campi del montepremi, uguali nella creazione e nella modifica. `read()` dà null se la quota è vuota. */
+function prizeFields(boxId, prize, playerCount) {
+  const box = $(boxId);
+  if (!state.hasPrize) {
+    box.innerHTML = `<p class="muted">Per usare il montepremi esegui prima lo script supabase/montepremi.sql nell’SQL Editor di Supabase.</p>`;
+    return { read: () => null, refresh() {} };
+  }
+
+  const money = (name, label) => `<label>${label}
+    <input data-prize="${name}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" value="${prize?.[name] || ""}"></label>`;
+  box.innerHTML = `
+    <div class="form-grid prize-grid">
+      ${money("fee", "Quota a giocatore (€)")}
+      ${money("rent", "Affitto (€)")}${money("catering", "Catering (€)")}${money("cleaning", "Pulizia (€)")}
+      <label>Vincitori<select data-winners>
+        ${[3, 4, 5].map(n => `<option ${n === (prize?.shares.length || 3) ? "selected" : ""}>${n}</option>`).join("")}
+      </select></label>
+    </div>
+    <div class="shares" data-shares></div>
+    <p class="summary" data-prize-summary role="status"></p>`;
+
+  const find = selector => box.querySelector(selector);
+  const value = name => Number(find(`[data-prize=${name}]`).value) || 0;
+  const shares = () => [...box.querySelectorAll("[data-share]")].map(i => Number(i.value) || 0);
+  const shareTotal = () => Math.round(shares().reduce((a, b) => a + b, 0) * 100) / 100;
+  const current = () => ({
+    fee: value("fee"), rent: value("rent"), catering: value("catering"), cleaning: value("cleaning"), shares: shares()
+  });
+
+  function drawShares(list) {
+    find("[data-shares]").innerHTML = list.map((share, i) => `<label>${i + 1}° premio (%)
+      <input data-share type="number" min="0" max="100" step="0.01" value="${share}" required></label>`).join("");
+  }
+
+  function refresh() {
+    const p = current();
+    let text;
+    if (!p.fee) text = "Senza quota il torneo non ha montepremi.";
+    else if (shareTotal() !== 100) text = `Le percentuali dei premi fanno ${shareTotal()}: devono fare 100.`;
+    else {
+      const { income, expenses, pool, missing, prizes } = Punteggi.prizePool(p, playerCount());
+      text = `Quote ${euro(income)} meno spese ${euro(expenses)}: `
+        + (missing ? `mancano ${euro(missing)} per coprire le spese.`
+          : `montepremi ${euro(pool)}, diviso in ${prizes.map(euro).join(", ")}.`);
+    }
+    find("[data-prize-summary]").textContent = text;
+  }
+
+  box.oninput = refresh;
+  find("[data-winners]").onchange = e => {
+    drawShares(Punteggi.DEFAULT_SHARES[e.target.value]);
+    refresh();
+  };
+  drawShares(prize?.shares || Punteggi.DEFAULT_SHARES[3]);
+  refresh();
+
+  return {
+    refresh,
+    read() {
+      const p = current();
+      if (!p.fee) return null;
+      if (shareTotal() !== 100) throw new Error("Le percentuali dei premi devono fare 100.");
+      return p;
+    }
+  };
+}
+
+let editedPrize;
+function openPrizeDialog() {
+  const t = state.currentTournament;
+  editedPrize = prizeFields("e-prize", t.prize, () => t.draw_order.length);
+  $("prize-dialog").showModal();
+}
+
+onSubmit("prize-form", async () => {
+  if (!state.hasPrize) return $("prize-dialog").close();
+  const prize = editedPrize.read();
+  const id = state.currentTournament.id;
+  const { error } = await sb.from("tournaments").update({ prize }).eq("id", id);
+  if (error) return toast(error.message);
+  $("prize-dialog").close();
+  await loadAll();
+  await openTournament(id);
+  toast("Montepremi salvato");
+});
+
+/** Premi del torneo aperto. Prima del primo risultato ci sono solo gli importi, senza nomi. */
+function currentAwards() {
+  const t = state.currentTournament;
+  const matches = state.rounds.flatMap(r => r.matches);
+  const totals = Punteggi.prizePool(t.prize, t.draw_order.length);
+  const started = matches.some(isPlayed);
+  return {
+    ...totals,
+    final: started && matches.every(isPlayed),
+    list: started
+      ? Punteggi.awards({
+        rows: Punteggi.ranking(t.draw_order, matches), prizes: totals.prizes, fixed: t.fixed_pairs, order: t.draw_order
+      })
+      : totals.prizes.map((amount, i) => ({ position: i + 1, ids: [], amount }))
+  };
+}
+
+const awardRows = list => list.map(a => `<tr>
+  <td><b class="rank">${a.position}</b></td>
+  <td>${a.ids.map(id => escapeHtml(playerName(id))).join("<br>") || "Da assegnare"}</td>
+  <td><b class="rank">${euro(a.amount)}</b>${a.ids.length === 2 ? `<br><span class="muted small">per la coppia</span>` : ""}</td>
+</tr>`).join("");
+
+function renderPrize() {
+  const t = state.currentTournament;
+  if (!t.draw_order || (!t.prize && !isAdmin())) return "";
+  const edit = isAdmin()
+    ? `<button id="edit-prize" class="secondary small">${t.prize ? "Modifica montepremi" : "Aggiungi montepremi"}</button>` : "";
+  if (!t.prize) return `<section class="sheet"><h2>Montepremi</h2>${edit}</section>`;
+
+  const { income, expenses, pool, missing, final, list } = currentAwards();
+  return `<section class="sheet">
+    <h2>Montepremi ${euro(pool)}</h2>
+    ${isAdmin() ? `<p class="muted">Quote ${euro(income)}, spese ${euro(expenses)}.${missing
+      ? ` Mancano ${euro(missing)} per coprire le spese.` : ""}</p>` : ""}
+    <table class="ranking awards"><tbody>${awardRows(list)}</tbody></table>
+    ${final ? "" : `<p class="muted small">Premi provvisori fino all’ultimo risultato.</p>`}
+    ${edit}
+  </section>`;
+}
 
 /* ---------- Tornei ---------- */
 
@@ -459,6 +602,7 @@ const isLame = m => state.currentTournament.mode === "pairs" && m.side_a_player_
 
 function renderTournamentDetail() {
   const t = state.currentTournament;
+  document.body.classList.remove("printing");
 
   $("tournament-detail").innerHTML = `
     <button id="back-tournaments" class="ghost no-print">Tutti i tornei</button>
@@ -469,17 +613,23 @@ function renderTournamentDetail() {
       </div>
       <div class="head-actions no-print">
         ${isAdmin() ? `<button id="new-round" class="primary">Aggiungi un turno</button>` : ""}
-        <button id="print-tournament" class="on-felt-btn">Stampa classifica e turni</button>
+        <button id="print-ranking" class="on-felt-btn">Stampa classifica</button>
+        <button id="print-tables" class="on-felt-btn">Stampa tavoli</button>
         ${isAdmin() ? `<button id="delete-tournament" class="on-felt-btn">Elimina torneo</button>` : ""}
       </div>
     </div>
     <div class="detail-grid">
       <div>${state.rounds.map(renderRound).join("") || `<p class="empty on-felt">Nessun turno.</p>`}</div>
-      <aside class="sheet ranking-sheet"><h2>Classifica</h2>${renderRanking()}</aside>
+      <aside class="side-column">
+        <section class="sheet"><h2>Classifica</h2>${renderRanking()}</section>
+        ${renderPrize()}
+      </aside>
     </div>`;
 
   $("back-tournaments").onclick = closeTournament;
-  $("print-tournament").onclick = () => window.print();
+  $("print-ranking").onclick = printRanking;
+  $("print-tables").onclick = printTables;
+  if ($("edit-prize")) $("edit-prize").onclick = openPrizeDialog;
   if (isAdmin()) {
     $("new-round").onclick = addRound;
     $("delete-tournament").onclick = deleteTournament;
@@ -633,7 +783,51 @@ onSubmit("score-form", async () => {
   toast("Risultato salvato");
 });
 
-/* ---------- Segnapunti da stampare: tre per foglio A4 orizzontale ---------- */
+/* ---------- Stampa ---------- */
+
+/**
+ * Stampa solo `html`, su fogli `portrait` o `landscape`.
+ * Il contenuto resta pronto anche dopo `afterprint`: alcuni browser lo segnalano subito e poi
+ * reimpaginano, per esempio quando si cambia orientamento. A schermo non si vede.
+ */
+function printOnly(html, orientation) {
+  $("print-area").innerHTML = html;
+  $("print-page").textContent = `@page { size: A4 ${orientation}; margin: ${orientation === "landscape" ? 8 : 14}mm }`;
+  document.body.classList.add("printing");
+  window.print();
+}
+
+const printHead = title => `<h1>${title}</h1>
+  <p>${escapeHtml(state.currentTournament.name)}, ${formatDate(state.currentTournament.event_date)}</p>`;
+
+function printRanking() {
+  const t = state.currentTournament;
+  const awards = t.prize && t.draw_order ? currentAwards() : null;
+  printOnly(`<div class="plain">${printHead("Classifica")}
+    ${renderRanking()}
+    ${awards ? `<section><h2>Premi${awards.final ? "" : " provvisori"}</h2>
+      <table class="ranking awards"><tbody>${awardRows(awards.list)}</tbody></table></section>` : ""}
+  </div>`, "portrait");
+}
+
+function printTables() {
+  const names = (ids, label) => (ids?.length ? ids.map(playerName) : [label]).map(escapeHtml).join("<br>");
+  printOnly(`<div class="plain">${printHead("Tavoli")}
+    ${state.rounds.map(r => `<section>
+      <h2>Turno ${r.round_no}</h2>
+      <table class="tables">
+        <thead><tr><th>Tavolo</th><th>Giocatori</th><th>Avversari</th><th>VP</th></tr></thead>
+        <tbody>${r.matches.map(m => `<tr>
+          <td>${m.table_no}${isLame(m) ? " zoppo" : ""}</td>
+          <td>${names(m.side_a_player_ids, m.side_a_label)}</td>
+          <td>${names(m.side_b_player_ids, m.side_b_label)}</td>
+          <td>${isPlayed(m) ? `${scoreOf(m, "A").victory_points}-${scoreOf(m, "B").victory_points}` : ""}</td>
+        </tr>`).join("")}</tbody>
+      </table></section>`).join("")}
+  </div>`, "portrait");
+}
+
+/* Segnapunti: tre per foglio A4 orizzontale */
 
 function scoreSheet(round, m) {
   const { hands } = state.currentTournament;
@@ -675,19 +869,7 @@ function printScoreSheets(round) {
     pages.push(`<div class="sheet-page">
       ${round.matches.slice(i, i + 3).map(m => scoreSheet(round, m)).join("")}</div>`);
   }
-  $("print-area").innerHTML = pages.join("");
-
-  // Solo per questa stampa: foglio orizzontale e resto della pagina nascosto.
-  const page = document.createElement("style");
-  page.textContent = "@page { size: A4 landscape; margin: 8mm }";
-  document.head.append(page);
-  document.body.classList.add("printing-sheets");
-  window.addEventListener("afterprint", () => {
-    page.remove();
-    document.body.classList.remove("printing-sheets");
-    $("print-area").innerHTML = "";
-  }, { once: true });
-  window.print();
+  printOnly(pages.join(""), "landscape");
 }
 
 /* ---------- Utenti ---------- */
