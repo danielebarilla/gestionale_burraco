@@ -54,26 +54,120 @@
     return list;
   }
 
-  /** Percentuali proposte per numero di vincitori: si possono cambiare in ogni torneo. */
-  const DEFAULT_SHARES = { 3: [50, 30, 20], 4: [40, 30, 20, 10], 5: [35, 25, 20, 12, 8] };
+  /** Quote del montepremi suggerite per numero di vincitori, in percentuale. */
+  const SUGGESTED_SHARES = { 3: [45, 35, 20], 4: [40, 30, 20, 10], 5: [35, 25, 20, 12, 8] };
 
   const cents = euro => Math.round((Number(euro) || 0) * 100);
 
   /** Divide un importo in centesimi secondo i pesi, senza perdere né creare centesimi. */
   function split(total, weights) {
     const sum = weights.reduce((a, b) => a + b, 0);
-    const parts = weights.map(w => Math.floor((total * w) / sum));
-    let left = total - parts.reduce((a, b) => a + b, 0);
-    for (let i = 0; left > 0; i = (i + 1) % parts.length, left--) parts[i] += 1;
+    const exact = weights.map(w => (total * w) / sum);
+    const parts = exact.map(Math.floor);
+    const left = total - parts.reduce((a, b) => a + b, 0);
+    // I centesimi avanzati vanno a chi ha perso di più con l'arrotondamento.
+    exact.map((x, i) => [x - parts[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+      .slice(0, left).forEach(([, i]) => { parts[i] += 1; });
     return parts;
   }
 
-  /** Conti del montepremi, in centesimi. `prize`: { fee, rent, catering, cleaning, shares }. */
+  /**
+   * Porta alla forma attuale { fee, expenses, amounts } i montepremi salvati con la prima versione,
+   * che avevano tre voci di spesa e premi in percentuale. Gli importi dei premi restano gli stessi.
+   */
+  function normalizePrize(prize, playerCount) {
+    if (!prize?.shares) return prize || null;
+    const expenses = cents(prize.rent) + cents(prize.catering) + cents(prize.cleaning);
+    const pool = Math.max(0, cents(prize.fee) * playerCount - expenses);
+    return { fee: prize.fee, expenses: expenses / 100, amounts: split(pool, prize.shares).map(c => c / 100) };
+  }
+
+  /** Tagli in cui si possono pagare i premi: la quota, poi i suoi divisori maggiori di 1 euro. */
+  function prizeUnits(fee) {
+    if (!fee || fee % 100) return fee ? [fee] : [100];
+    const units = [];
+    for (let unit = fee; unit > 100; unit -= 100) if (fee % unit === 0) units.push(unit);
+    return units.length ? units : [fee];
+  }
+
+  /**
+   * Divide `count` unità intere restando il più vicino possibile alle quote, con ogni premio
+   * maggiore del successivo di almeno `gap`. Restituisce null se le unità non bastano.
+   */
+  function shareUnits(count, shares, gap) {
+    const n = shares.length;
+    const parts = shares.map((_, i) => (n - i) * gap);
+    const spare = count - parts.reduce((a, b) => a + b, 0);
+    if (spare < 0) return null;
+    parts[0] += spare;
+    const total = shares.reduce((a, b) => a + b, 0);
+    const target = shares.map(s => (count * s) / total);
+    const valid = () => parts.every((p, i) => p >= (i + 1 < n ? parts[i + 1] + gap : gap));
+    // Sposta un'unità alla volta da un premio a un altro finché ci si avvicina alle quote.
+    for (let moved = true; moved;) {
+      moved = false;
+      for (let from = 0; from < n; from++) {
+        for (let to = 0; to < n; to++) {
+          const gain = parts[from] - target[from] - (parts[to] - target[to]);
+          if (from === to || gain <= 1 + 1e-9) continue;
+          parts[from] -= 1;
+          parts[to] += 1;
+          if (valid()) moved = true;
+          else {
+            parts[from] += 1;
+            parts[to] -= 1;
+          }
+        }
+      }
+    }
+    return parts;
+  }
+
+  /**
+   * Premi suggeriti, pagabili con le quote incassate: multipli della quota o di un suo divisore.
+   * Si sceglie il taglio che lascia meno resto e, a parità, il più grande.
+   */
+  function suggestPrizes(total, shares, fee) {
+    for (const gap of [1, 0]) {
+      const options = prizeUnits(fee)
+        .map(unit => ({ unit, rest: total % unit, parts: shareUnits(Math.floor(total / unit), shares, gap) }))
+        .filter(o => o.parts)
+        .sort((x, y) => x.rest - y.rest || y.unit - x.unit);
+      if (options.length) return options[0].parts.map(p => p * options[0].unit);
+    }
+    return shares.map(() => 0);
+  }
+
+  /**
+   * Conti del montepremi, in centesimi. `prize`: { fee, expenses, amounts }, importi in euro.
+   * Un premio null vale quanto suggerito: ciò che resta delle quote tolte le spese, diviso secondo le
+   * quote suggerite e arrotondato a importi pagabili con i soldi incassati.
+   * Ciò che avanza (`leftover`) passa alle spese: `pool` è quanto si distribuisce davvero.
+   * `over` è di quanto i premi scritti a mano superano i soldi disponibili.
+   */
   function prizePool(prize, playerCount) {
     const income = cents(prize.fee) * playerCount;
-    const expenses = cents(prize.rent) + cents(prize.catering) + cents(prize.cleaning);
-    const pool = Math.max(0, income - expenses);
-    return { income, expenses, pool, missing: Math.max(0, expenses - income), prizes: split(pool, prize.shares) };
+    const typedExpenses = cents(prize.expenses);
+    const available = Math.max(0, income - typedExpenses);
+    const prizes = prize.amounts.map(a => (a == null ? null : cents(a)));
+    const open = prizes.flatMap((p, i) => (p == null ? [i] : []));
+    if (open.length) {
+      const rest = Math.max(0, available - prizes.reduce((a, b) => a + (b || 0), 0));
+      const shares = SUGGESTED_SHARES[prizes.length];
+      suggestPrizes(rest, open.map(i => shares[i]), cents(prize.fee)).forEach((amount, k) => { prizes[open[k]] = amount; });
+    }
+    const assigned = prizes.reduce((a, b) => a + b, 0);
+    const leftover = Math.max(0, available - assigned);
+    return {
+      income,
+      typedExpenses,
+      leftover,
+      expenses: typedExpenses + leftover,
+      pool: available - leftover,
+      missing: Math.max(0, typedExpenses - income),
+      over: Math.max(0, assigned - available),
+      prizes
+    };
   }
 
   /**
@@ -104,5 +198,5 @@
     return out;
   }
 
-  return { victoryPoints, victoryRows, ranking, DEFAULT_SHARES, prizePool, awards };
+  return { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, awards };
 });

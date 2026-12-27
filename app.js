@@ -419,7 +419,15 @@ onSubmit("tournament-form", async () => {
 
 /* ---------- Montepremi ---------- */
 
-/** Campi del montepremi, uguali nella creazione e nella modifica. `read()` dà null se la quota è vuota. */
+/** I conti in parole, con ciò che avanza dai premi già passato alle spese. */
+function describePrize({ income, typedExpenses, leftover, expenses, pool, missing, over }) {
+  const spent = leftover ? `${euro(expenses)} (${euro(typedExpenses)} più ${euro(leftover)} avanzati)` : euro(expenses);
+  return `Quote ${euro(income)} meno spese ${spent}: `
+    + (missing ? `mancano ${euro(missing)} per coprire le spese.` : `montepremi ${euro(pool)}.`)
+    + (over ? ` I premi lo superano di ${euro(over)}.` : "");
+}
+
+/** Campi del montepremi, uguali nella creazione e nella modifica. `read()` dà null se sono vuoti. */
 function prizeFields(boxId, prize, playerCount) {
   const box = $(boxId);
   if (!state.hasPrize) {
@@ -427,69 +435,73 @@ function prizeFields(boxId, prize, playerCount) {
     return { read: () => null, refresh() {} };
   }
 
-  const money = (name, label) => `<label>${label}
-    <input data-prize="${name}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" value="${prize?.[name] || ""}"></label>`;
+  const money = (attribute, label, value) => `<label>${label} (€)
+    <input ${attribute} type="number" min="0" step="0.01" inputmode="decimal" value="${value ?? ""}"></label>`;
   box.innerHTML = `
     <div class="form-grid prize-grid">
-      ${money("fee", "Quota a giocatore (€)")}
-      ${money("rent", "Affitto (€)")}${money("catering", "Catering (€)")}${money("cleaning", "Pulizia (€)")}
+      ${money("data-fee", "Quota giocatore", prize?.fee)}
+      ${money("data-expenses", "Spese", prize?.expenses || null)}
       <label>Vincitori<select data-winners>
-        ${[3, 4, 5].map(n => `<option ${n === (prize?.shares.length || 3) ? "selected" : ""}>${n}</option>`).join("")}
+        ${[3, 4, 5].map(n => `<option ${n === (prize?.amounts.length || 3) ? "selected" : ""}>${n}</option>`).join("")}
       </select></label>
     </div>
-    <div class="shares" data-shares></div>
+    <div class="shares" data-amounts></div>
     <p class="summary" data-prize-summary role="status"></p>`;
 
   const find = selector => box.querySelector(selector);
-  const value = name => Number(find(`[data-prize=${name}]`).value) || 0;
-  const shares = () => [...box.querySelectorAll("[data-share]")].map(i => Number(i.value) || 0);
-  const shareTotal = () => Math.round(shares().reduce((a, b) => a + b, 0) * 100) / 100;
+  const amountInputs = () => [...box.querySelectorAll("[data-amount]")];
   const current = () => ({
-    fee: value("fee"), rent: value("rent"), catering: value("catering"), cleaning: value("cleaning"), shares: shares()
+    fee: Number(find("[data-fee]").value) || 0,
+    expenses: Number(find("[data-expenses]").value) || 0,
+    amounts: amountInputs().map(i => (i.value === "" ? null : Number(i.value)))
   });
 
-  function drawShares(list) {
-    find("[data-shares]").innerHTML = list.map((share, i) => `<label>${i + 1}° premio (%)
-      <input data-share type="number" min="0" max="100" step="0.01" value="${share}" required></label>`).join("");
+  function drawAmounts(list) {
+    find("[data-amounts]").innerHTML = list
+      .map((amount, i) => money("data-amount", `${i + 1}° premio`, amount)).join("");
   }
 
   function refresh() {
     const p = current();
+    const accounts = Punteggi.prizePool(p, playerCount());
+    const { income, pool, prizes } = accounts;
+    amountInputs().forEach((input, i) => {
+      input.placeholder = pool ? (prizes[i] / 100).toLocaleString("it-IT", { maximumFractionDigits: 2 }) : "";
+    });
+
     let text;
-    if (!p.fee) text = "Senza quota il torneo non ha montepremi.";
-    else if (shareTotal() !== 100) text = `Le percentuali dei premi fanno ${shareTotal()}: devono fare 100.`;
+    if (!income && p.amounts.every(a => a == null)) text = "Senza quota il torneo non ha montepremi.";
     else {
-      const { income, expenses, pool, missing, prizes } = Punteggi.prizePool(p, playerCount());
-      text = `Quote ${euro(income)} meno spese ${euro(expenses)}: `
-        + (missing ? `mancano ${euro(missing)} per coprire le spese.`
-          : `montepremi ${euro(pool)}, diviso in ${prizes.map(euro).join(", ")}.`);
+      text = describePrize(accounts);
+      if (pool && p.amounts.includes(null)) text += " Le caselle vuote valgono l’importo suggerito in grigio.";
     }
     find("[data-prize-summary]").textContent = text;
   }
 
   box.oninput = refresh;
   find("[data-winners]").onchange = e => {
-    drawShares(Punteggi.DEFAULT_SHARES[e.target.value]);
+    const typed = current().amounts;
+    drawAmounts(Array.from({ length: Number(e.target.value) }, (_, i) => typed[i] ?? null));
     refresh();
   };
-  drawShares(prize?.shares || Punteggi.DEFAULT_SHARES[3]);
+  drawAmounts(prize?.amounts || [null, null, null]);
   refresh();
 
   return {
     refresh,
     read() {
       const p = current();
-      if (!p.fee) return null;
-      if (shareTotal() !== 100) throw new Error("Le percentuali dei premi devono fare 100.");
-      return p;
+      return p.fee || p.amounts.some(a => a != null) ? p : null;
     }
   };
 }
 
+const currentPrize = t => Punteggi.normalizePrize(t.prize, t.draw_order.length);
+
 let editedPrize;
 function openPrizeDialog() {
   const t = state.currentTournament;
-  editedPrize = prizeFields("e-prize", t.prize, () => t.draw_order.length);
+  editedPrize = prizeFields("e-prize", currentPrize(t), () => t.draw_order.length);
   $("prize-dialog").showModal();
 }
 
@@ -509,7 +521,7 @@ onSubmit("prize-form", async () => {
 function currentAwards() {
   const t = state.currentTournament;
   const matches = state.rounds.flatMap(r => r.matches);
-  const totals = Punteggi.prizePool(t.prize, t.draw_order.length);
+  const totals = Punteggi.prizePool(currentPrize(t), t.draw_order.length);
   const started = matches.some(isPlayed);
   return {
     ...totals,
@@ -535,11 +547,10 @@ function renderPrize() {
     ? `<button id="edit-prize" class="secondary small">${t.prize ? "Modifica montepremi" : "Aggiungi montepremi"}</button>` : "";
   if (!t.prize) return `<section class="sheet"><h2>Montepremi</h2>${edit}</section>`;
 
-  const { income, expenses, pool, missing, final, list } = currentAwards();
+  const { final, list, ...accounts } = currentAwards();
   return `<section class="sheet">
-    <h2>Montepremi ${euro(pool)}</h2>
-    ${isAdmin() ? `<p class="muted">Quote ${euro(income)}, spese ${euro(expenses)}.${missing
-      ? ` Mancano ${euro(missing)} per coprire le spese.` : ""}</p>` : ""}
+    <h2>Montepremi ${euro(accounts.pool)}</h2>
+    ${isAdmin() ? `<p class="muted">${describePrize(accounts)}</p>` : ""}
     <table class="ranking awards"><tbody>${awardRows(list)}</tbody></table>
     ${final ? "" : `<p class="muted small">Premi provvisori fino all’ultimo risultato.</p>`}
     ${edit}
