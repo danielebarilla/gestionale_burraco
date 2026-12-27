@@ -1,108 +1,212 @@
+
 <!doctype html>
 <html lang="it">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#123c3a">
+  <meta name="robots" content="noindex, nofollow, noarchive">
   <title>Burraco — Gestione tornei</title>
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">B</span><div><strong>Burraco</strong><small>Gestione tornei</small></div></div>
+    <div class="brand">
+      <span class="brand-mark">B</span>
+      <div>
+        <strong>Burraco</strong>
+        <small>Gestione tornei</small>
+      </div>
+    </div>
     <div id="session-area" class="session-area"></div>
   </header>
+
   <main class="shell">
-    <section id="login-view" class="login-wrap">
-      <div class="login-card">
-        <p class="eyebrow">PIATTAFORMA TORNEI</p>
-        <h1>Benvenuto</h1>
-        <p class="muted">Accedi con le credenziali abilitate dall’amministratore.</p>
-        <form id="login-form">
-          <label>Email<input id="login-email" type="email" autocomplete="username" required></label>
-          <label>Password<input id="login-password" type="password" autocomplete="current-password" required></label>
-          <button class="primary full" type="submit">Accedi</button>
-          <p id="login-error" class="error" aria-live="polite"></p>
-        </form>
-        <p class="hint">Il primo accesso amministratore si configura da Supabase. Gli altri account restano sospesi finché l’amministratore non li abilita.</p>
-      </div>
-    </section>
 
-    <section id="pending-view" class="login-wrap hidden">
-      <div class="login-card"><div class="status-icon">⌛</div><h1>Accesso in attesa</h1><p class="muted">L’account è stato creato ma non è ancora stato autorizzato dall’amministratore.</p><button id="pending-logout" class="secondary full">Esci</button></div>
-    </section>
+    <!-- Sezioni mantenute per compatibilità con app.js -->
+    <section id="login-view" class="login-wrap hidden"></section>
+    <section id="pending-view" class="login-wrap hidden"></section>
 
+    <!-- Applicazione -->
     <section id="app-view" class="hidden">
+
       <div class="welcome-row">
-        <div><p class="eyebrow">AREA RISERVATA</p><h1 id="page-title">Tornei</h1><p id="role-description" class="muted"></p></div>
+        <div>
+          <p class="eyebrow">PIATTAFORMA TORNEI</p>
+          <h1 id="page-title">Tornei</h1>
+          <p id="role-description" class="muted"></p>
+        </div>
         <span id="role-pill" class="pill"></span>
       </div>
+
       <nav class="tabs" id="tabs">
         <button class="tab active" data-tab="tornei">Tornei</button>
         <button class="tab" data-tab="giocatori">Giocatori</button>
-        <button class="tab admin-only" data-tab="utenti">Utenti</button>
       </nav>
 
+      <!-- TORNEI -->
       <section id="tab-tornei" class="tab-panel">
-        <div class="section-head"><div><h2>Elenco tornei</h2><p class="muted">Crea e consulta le competizioni.</p></div><button id="new-tournament" class="primary admin-only">＋ Nuovo torneo</button></div>
+        <div class="section-head">
+          <div>
+            <h2>Elenco tornei</h2>
+            <p class="muted">Crea e consulta le competizioni.</p>
+          </div>
+          <button id="new-tournament" class="primary">
+            ＋ Nuovo torneo
+          </button>
+        </div>
+
         <div id="tournament-list" class="tournament-list"></div>
         <div id="tournament-detail" class="hidden"></div>
       </section>
 
+      <!-- GIOCATORI -->
       <section id="tab-giocatori" class="tab-panel hidden">
-        <div class="section-head"><div><h2>Anagrafica giocatori</h2><p class="muted">Archivio condiviso dei partecipanti.</p></div><button id="add-player" class="primary admin-only">＋ Aggiungi giocatore</button></div>
-        <div class="panel"><div class="toolbar"><input id="player-search" placeholder="Cerca un giocatore…"><span id="player-count" class="muted"></span></div><div id="player-list" class="player-list"></div></div>
+        <div class="section-head">
+          <div>
+            <h2>Anagrafica giocatori</h2>
+            <p class="muted">Archivio condiviso dei partecipanti.</p>
+          </div>
+          <button id="add-player" class="primary">
+            ＋ Aggiungi giocatore
+          </button>
+        </div>
+
+        <div class="panel">
+          <div class="toolbar">
+            <input id="player-search" placeholder="Cerca un giocatore…">
+            <span id="player-count" class="muted"></span>
+          </div>
+          <div id="player-list" class="player-list"></div>
+        </div>
       </section>
 
-      <section id="tab-utenti" class="tab-panel hidden">
-        <div class="section-head"><div><h2>Gestione accessi</h2><p class="muted">Solo l’amministratore può abilitare o sospendere gli account.</p></div></div>
-        <div class="notice">Gli utenti possono registrare un account, ma non vedono i dati finché non vengono approvati. L’unico ruolo amministratore viene assegnato manualmente durante la configurazione iniziale.</div>
-        <div id="user-list" class="panel"></div>
-      </section>
     </section>
   </main>
 
+  <!-- NUOVO TORNEO -->
   <dialog id="tournament-dialog">
     <form id="tournament-form" method="dialog">
-      <div class="dialog-head"><div><p class="eyebrow">CONFIGURAZIONE</p><h2>Nuovo torneo</h2></div><button type="button" class="icon-button" data-close="tournament-dialog">×</button></div>
-      <label>Nome torneo<input id="t-name" required placeholder="Es. Torneo del venerdì"></label>
-      <div class="form-grid">
-        <label>Modalità<select id="t-mode"><option value="pairs">Coppie · 2 contro 2</option><option value="individual">Individuale · 1 contro 1</option></select></label>
-        <label>Numero smazzate<select id="t-hands"><option value="3">3 smazzate</option><option value="4">4 smazzate</option></select></label>
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">CONFIGURAZIONE</p>
+          <h2>Nuovo torneo</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="tournament-dialog">×</button>
       </div>
-      <label>Data<input id="t-date" type="date"></label>
-      <div class="dialog-actions"><button type="button" class="secondary" data-close="tournament-dialog">Annulla</button><button class="primary" type="submit">Crea torneo</button></div>
+
+      <label>
+        Nome torneo
+        <input id="t-name" required placeholder="Es. Torneo del venerdì">
+      </label>
+
+      <div class="form-grid">
+        <label>
+          Modalità
+          <select id="t-mode">
+            <option value="pairs">Coppie · 2 contro 2</option>
+            <option value="individual">Individuale · 1 contro 1</option>
+          </select>
+        </label>
+
+        <label>
+          Numero smazzate
+          <select id="t-hands">
+            <option value="3">3 smazzate</option>
+            <option value="4">4 smazzate</option>
+          </select>
+        </label>
+      </div>
+
+      <label>
+        Data
+        <input id="t-date" type="date">
+      </label>
+
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="tournament-dialog">Annulla</button>
+        <button class="primary" type="submit">Crea torneo</button>
+      </div>
     </form>
   </dialog>
 
+  <!-- NUOVO / MODIFICA GIOCATORE -->
   <dialog id="player-dialog">
     <form id="player-form" method="dialog">
-      <div class="dialog-head"><div><p class="eyebrow">ANAGRAFICA</p><h2 id="player-dialog-title">Nuovo giocatore</h2></div><button type="button" class="icon-button" data-close="player-dialog">×</button></div>
-      <label>Nome e cognome<input id="p-name" required maxlength="90" placeholder="Nome Cognome"></label>
-      <label>Nota (facoltativa)<input id="p-note" maxlength="160" placeholder="Es. Circolo / contatto"></label>
-      <div class="dialog-actions"><button type="button" class="secondary" data-close="player-dialog">Annulla</button><button class="primary" type="submit">Salva</button></div>
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">ANAGRAFICA</p>
+          <h2 id="player-dialog-title">Nuovo giocatore</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="player-dialog">×</button>
+      </div>
+
+      <label>
+        Nome e cognome
+        <input id="p-name" required maxlength="90" placeholder="Nome Cognome">
+      </label>
+
+      <label>
+        Nota (facoltativa)
+        <input id="p-note" maxlength="160" placeholder="Es. Circolo / contatto">
+      </label>
+
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="player-dialog">Annulla</button>
+        <button class="primary" type="submit">Salva</button>
+      </div>
     </form>
   </dialog>
 
+  <!-- NUOVO TURNO -->
   <dialog id="round-dialog">
     <form id="round-form" method="dialog">
-      <div class="dialog-head"><div><p class="eyebrow">NUOVO TURNO</p><h2>Assegnazione tavoli</h2></div><button type="button" class="icon-button" data-close="round-dialog">×</button></div>
-      <p class="muted">Seleziona i partecipanti al turno. L’applicativo formerà tavoli completi e segnalerà gli eventuali giocatori in riposo.</p>
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">NUOVO TURNO</p>
+          <h2>Assegnazione tavoli</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="round-dialog">×</button>
+      </div>
+
+      <p class="muted">
+        Seleziona i partecipanti al turno. L’applicativo formerà tavoli
+        completi e segnalerà gli eventuali giocatori in riposo.
+      </p>
+
       <div id="round-player-picker" class="picker-list"></div>
-      <div class="dialog-actions"><button type="button" class="secondary" data-close="round-dialog">Annulla</button><button class="primary" type="submit">Genera tavoli</button></div>
+
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="round-dialog">Annulla</button>
+        <button class="primary" type="submit">Genera tavoli</button>
+      </div>
     </form>
   </dialog>
 
+  <!-- INSERIMENTO RISULTATO -->
   <dialog id="score-dialog">
     <form id="score-form" method="dialog">
-      <div class="dialog-head"><div><p class="eyebrow">RISULTATO</p><h2>Inserisci punteggi</h2></div><button type="button" class="icon-button" data-close="score-dialog">×</button></div>
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">RISULTATO</p>
+          <h2>Inserisci punteggi</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="score-dialog">×</button>
+      </div>
+
       <p id="score-match-label" class="muted"></p>
       <div id="score-inputs"></div>
-      <div class="dialog-actions"><button type="button" class="secondary" data-close="score-dialog">Annulla</button><button class="primary" type="submit">Salva risultato</button></div>
+
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="score-dialog">Annulla</button>
+        <button class="primary" type="submit">Salva risultato</button>
+      </div>
     </form>
   </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
