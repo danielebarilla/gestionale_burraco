@@ -62,6 +62,21 @@
         <button class="tab admin-only" data-tab="utenti">Utenti</button>
       </nav>
 
+      <form id="timer-form" class="timer hidden" aria-label="Timer del turno">
+        <div class="timer-face">
+          <span id="timer-status" role="status">Timer del turno</span>
+          <b id="timer-clock" class="timer-clock">00:00</b>
+        </div>
+        <div class="timer-controls">
+          <label id="timer-setup">Durata in minuti<input id="timer-minutes" type="number" min="1" max="180" step="1" inputmode="numeric" required></label>
+          <button id="timer-start" class="primary" type="submit">Avvio</button>
+          <button id="timer-pause" class="secondary hidden" type="button">Pausa</button>
+          <button id="timer-resume" class="primary hidden" type="button">Riprendi</button>
+          <button id="timer-stop" class="secondary hidden" type="button">Interrompi</button>
+          <button id="timer-test" class="ghost" type="button">Prova suono</button>
+        </div>
+      </form>
+
       <section id="tab-tornei" class="tab-panel">
         <div id="tournament-index">
           <div class="section-head">
@@ -181,7 +196,6 @@
             <ul>
               <li><strong>Classifica individuale:</strong> i victory points della coppia vanno per intero a ciascun giocatore. A parità contano i punti totali.</li>
               <li><strong>Tavolo zoppo:</strong> se restano due giocatori fuori dai tavoli da quattro, giocano uno contro uno con le stesse regole e ognuno fa punti per sé.</li>
-              <li><strong>Sostituzioni:</strong> chi entra gioca dai turni senza risultato. I punti già fatti restano a chi li ha giocati e, con le coppie fisse, valgono ancora per il premio della coppia.</li>
             </ul>
           </section>
         </div>
@@ -257,7 +271,7 @@
         <h2 id="confirm-title">Controlla prima di sorteggiare</h2>
         <button type="button" class="icon-button" data-close="confirm-dialog" aria-label="Chiudi">×</button>
       </div>
-      <p class="warning"><strong>Dopo il sorteggio numero di giocatori, coppie e tavoli non si cambiano:</strong>
+      <p class="warning"><strong>Dopo il sorteggio partecipanti, coppie e tavoli non si cambiano:</strong>
         in caso di errore bisogna eliminare il torneo e rifare tutto da capo. Controlla bene i dati e che i nomi siano scritti correttamente.</p>
       <div id="confirm-summary"></div>
       <div class="dialog-actions">
@@ -284,31 +298,12 @@
       <p id="e-hands-note" class="muted small edit-note">Le mani non si cambiano più: ci sono già risultati, e i victory points dipendono da quelle.</p>
       <fieldset>
         <legend>Nomi dei giocatori</legend>
-        <p class="muted small edit-note">La correzione vale anche in anagrafica e negli altri tornei. Tavoli e risultati restano uguali.</p>
+        <p class="muted small edit-note">Solo per gli errori di battitura: la correzione vale anche in anagrafica e negli altri tornei. Tavoli e risultati restano uguali.</p>
         <div id="e-players" class="rename-list"></div>
       </fieldset>
       <div class="dialog-actions">
         <button type="button" class="secondary" data-close="edit-dialog">Annulla</button>
         <button class="primary" type="submit">Salva correzioni</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- SOSTITUZIONE DI UN GIOCATORE -->
-  <dialog id="swap-dialog" aria-labelledby="swap-title">
-    <form id="swap-form" method="dialog">
-      <div class="dialog-head">
-        <h2 id="swap-title">Sostituisci un giocatore</h2>
-        <button type="button" class="icon-button" data-close="swap-dialog" aria-label="Chiudi">×</button>
-      </div>
-      <p class="muted">Un’altra persona gioca al suo posto nei turni senza risultato, solo in questo torneo. Se il nome è solo scritto male, usa «Correggi nomi e dati».</p>
-      <label>Esce<select id="s-out" required></select></label>
-      <label>Entra<input id="s-in" list="s-names" required maxlength="90" autocomplete="off" placeholder="Nome e cognome"></label>
-      <datalist id="s-names"></datalist>
-      <p id="s-summary" class="summary" role="status"></p>
-      <div class="dialog-actions">
-        <button type="button" class="secondary" data-close="swap-dialog">Annulla</button>
-        <button id="s-submit" class="primary" type="submit">Sostituisci</button>
       </div>
     </form>
   </dialog>
@@ -370,6 +365,7 @@
   <script src="punteggi.js?v=8"></script>
   <script src="sorteggio.js?v=8"></script>
   <script src="stampe.js?v=8"></script>
+  <script src="timer.js?v=8"></script>
   <script src="app.js?v=8"></script>
 </body>
 </html>

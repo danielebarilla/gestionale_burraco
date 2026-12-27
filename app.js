@@ -240,7 +240,7 @@ async function deletePlayer(id) {
     toast(`${playerName(id)} ha già giocato un torneo e non si può eliminare.`);
     return;
   }
-  // Chi è stato sostituito non è più fra i partecipanti, ma ha i suoi risultati.
+  // Nella versione precedente un giocatore si poteva sostituire: chi è uscito non è più fra i partecipanti, ma ha i suoi risultati.
   const past = await sb.from("matches").select("id")
     .or(`side_a_player_ids.cs.{${id}},side_b_player_ids.cs.{${id}}`).limit(1);
   if (past.error) return toast(past.error.message);
@@ -636,10 +636,12 @@ async function openTournament(id) {
   hide("tournament-index");
   show("tournament-detail");
   renderTournamentDetail();
+  renderTimer();
 }
 
 function closeTournament() {
   state.currentTournament = null;
+  renderTimer();
   show("tournament-index");
   hide("tournament-detail");
 }
@@ -664,7 +666,6 @@ function renderTournamentDetail() {
         <button id="print-ranking" class="on-felt-btn">Stampa classifica</button>
         <button id="print-tables" class="on-felt-btn">Stampa tavoli</button>
         ${isAdmin() ? `<button id="edit-tournament" class="on-felt-btn">Correggi nomi e dati</button>` : ""}
-        ${isAdmin() && t.draw_order ? `<button id="swap-player" class="on-felt-btn">Sostituisci un giocatore</button>` : ""}
         ${isAdmin() ? `<button id="delete-tournament" class="on-felt-btn">Elimina torneo</button>` : ""}
       </div>
     </div>
@@ -684,7 +685,6 @@ function renderTournamentDetail() {
   if (isAdmin()) {
     $("new-round").onclick = addRound;
     $("edit-tournament").onclick = openEditDialog;
-    if ($("swap-player")) $("swap-player").onclick = openSwapDialog;
     $("delete-tournament").onclick = deleteTournament;
   }
   document.querySelectorAll("[data-score-match]").forEach(b => {
@@ -789,7 +789,7 @@ async function deleteTournament() {
 
 /* ---------- Correzioni dopo il sorteggio ---------- */
 
-/** Tutti quelli che compaiono nel torneo, compreso chi è stato sostituito dopo aver giocato. */
+/** Tutti quelli che compaiono nel torneo, compreso chi era stato sostituito con la versione precedente. */
 function tournamentPlayers() {
   const ids = state.rounds.flatMap(r => r.matches.flatMap(m => [...(m.side_a_player_ids || []), ...(m.side_b_player_ids || [])]));
   return [...new Set([...(state.currentTournament.draw_order || []), ...ids])]
@@ -841,92 +841,6 @@ onSubmit("edit-form", async () => {
   await loadAll();
   await openTournament(t.id);
   toast("Correzioni salvate");
-});
-
-/* ---------- Sostituzione di un giocatore ---------- */
-
-/** Tavoli che passano a chi entra. */
-const swappedTables = (rounds, outgoing, incoming) => Sorteggio.substitute({
-  matches: rounds.flatMap(r => r.matches.map(m => ({ ...toTable(m), m, round: r.round_no, played: isPlayed(m) }))),
-  outgoing, incoming
-});
-
-function openSwapDialog() {
-  const inside = [...state.currentTournament.draw_order].sort((a, b) => playerName(a).localeCompare(playerName(b), "it"));
-  $("s-out").innerHTML = `<option value="">Scegli chi esce</option>`
-    + inside.map(id => `<option value="${id}">${escapeHtml(playerName(id))}</option>`).join("");
-  $("s-in").value = "";
-  $("s-names").innerHTML = state.players.filter(p => !inside.includes(p.id))
-    .map(p => `<option value="${escapeHtml(p.name)}"></option>`).join("");
-  previewSwap();
-  $("swap-dialog").showModal();
-}
-
-function previewSwap() {
-  const out = $("s-out").value;
-  const name = cleanName($("s-in").value);
-  const found = findByName(name);
-  const inside = found && state.currentTournament.draw_order.includes(found.id);
-  let text = "Scegli chi esce e scrivi chi entra.";
-
-  if (inside) text = `${found.name} partecipa già a questo torneo.`;
-  else if (out && name) {
-    const outName = playerName(out);
-    const next = state.rounds.flatMap(r => r.matches
-      .filter(m => !isPlayed(m) && [...m.side_a_player_ids, ...m.side_b_player_ids].includes(out))
-      .map(m => `turno ${r.round_no} al tavolo ${m.table_no}`));
-    text = next.length
-      ? `${found?.name || name} prende il posto di ${outName}: ${next.join(", ")}.`
-      : `I turni sorteggiati hanno già un risultato: ${found?.name || name} entra dal prossimo turno che aggiungi.`;
-    if (state.rounds.some(r => r.matches.some(m => isPlayed(m)
-      && [...m.side_a_player_ids, ...m.side_b_player_ids].includes(out)))) {
-      text += ` I punti già fatti restano a ${outName}`
-        + (state.currentTournament.fixed_pairs ? " in classifica e valgono ancora per il premio della coppia." : ".");
-    }
-    if (!found) text += ` ${name} non è in anagrafica e verrà aggiunto: controlla che il nome sia scritto bene.`;
-  }
-  $("s-summary").textContent = text;
-  $("s-submit").disabled = !out || !name || !!inside;
-}
-
-$("s-out").addEventListener("change", previewSwap);
-$("s-in").addEventListener("input", previewSwap);
-
-onSubmit("swap-form", async () => {
-  const t = state.currentTournament;
-  const out = $("s-out").value;
-  const name = cleanName($("s-in").value);
-
-  // Si rileggono i tavoli: un risultato può essere stato inserito da un altro dispositivo.
-  const fresh = await sb.from("rounds").select("*,matches(*,match_scores(*))").eq("tournament_id", t.id);
-  if (fresh.error) return toast(fresh.error.message);
-
-  let player = findByName(name);
-  if (!player) {
-    const added = await sb.from("players").insert({ name }).select().single();
-    if (added.error) return toast(added.error.message);
-    player = added.data;
-    state.players.push(player);
-  }
-
-  const label = ids => ids.map(playerName).join(" / ");
-  const rows = swappedTables(fresh.data, out, player.id).map(({ m, a, b }) => ({
-    id: m.id, round_id: m.round_id, table_no: m.table_no,
-    side_a_player_ids: a, side_b_player_ids: b, side_a_label: label(a), side_b_label: label(b)
-  }));
-  if (rows.length) {
-    const { error } = await sb.from("matches").upsert(rows);
-    if (error) return toast(error.message);
-  }
-  // L'ordine sorteggiato si aggiorna per ultimo: se si interrompe prima, basta ripetere la sostituzione.
-  const { error } = await sb.from("tournaments")
-    .update({ draw_order: t.draw_order.map(id => (id === out ? player.id : id)) }).eq("id", t.id);
-  if (error) return toast(error.message);
-
-  $("swap-dialog").close();
-  await loadAll();
-  await openTournament(t.id);
-  toast(`${player.name} sostituisce ${playerName(out)}`);
 });
 
 /* ---------- Risultati ---------- */
@@ -1110,6 +1024,136 @@ function selectTab(name) {
   document.querySelectorAll(".tab-panel").forEach(x => x.classList.toggle("hidden", x.id !== `tab-${name}`));
   if (name === "utenti") loadUsers();
 }
+
+/* ---------- Timer del turno ---------- */
+
+const TIMER_KEY = "burraco-timer";
+let timer = Timer.restore(localStorage.getItem(TIMER_KEY), Date.now());
+let audio = null;
+let ringing = null;
+let wakeLock = null;
+
+/** Safari permette i suoni solo se si attivano con un tocco: si chiama da ogni pulsante. */
+function unlockAudio() {
+  // Su iPad il suono esce anche in modalità silenziosa.
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  audio ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state !== "running") audio.resume();
+}
+
+/** Campana: `times` serie di tre rintocchi. */
+function ring(times) {
+  stopRinging();
+  if (!audio) return;
+  if (audio.state !== "running") audio.resume();
+  const out = audio.createGain();
+  out.connect(audio.destination);
+  ringing = out;
+  for (let i = 0; i < times * 3; i++) {
+    const at = audio.currentTime + 0.05 + Math.floor(i / 3) * 2.6 + (i % 3) * 0.55;
+    for (const [frequency, volume] of [[880, .5], [1760, .25], [2637, .15]]) {
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(volume, at + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.4);
+      tone.connect(gain).connect(out);
+      tone.start(at);
+      tone.stop(at + 1.5);
+    }
+  }
+}
+
+function stopRinging() {
+  ringing?.disconnect();
+  ringing = null;
+}
+
+/** Tiene acceso lo schermo mentre il tempo scorre: a schermo bloccato il suono non partirebbe. */
+async function keepAwake() {
+  const needed = timer.status === "running" && document.visibilityState === "visible";
+  try {
+    if (needed && (!wakeLock || wakeLock.released)) wakeLock = await navigator.wakeLock?.request("screen");
+    else if (!needed && wakeLock) {
+      const old = wakeLock;
+      wakeLock = null;
+      await old.release();
+    }
+  } catch {
+    // Con la batteria scarica il dispositivo può rifiutare: il tempo resta giusto comunque.
+  }
+}
+
+function setTimer(next) {
+  timer = next;
+  localStorage.setItem(TIMER_KEY, JSON.stringify(timer));
+  renderTimer();
+  keepAwake();
+}
+
+const typedMinutes = () => Math.floor(Number($("timer-minutes").value));
+const suggestedMinutes = () => timer.minutes || (state.currentTournament?.hands === 4 ? 42 : 32);
+
+function renderTimer() {
+  const { status } = timer;
+  $("timer-form").classList.toggle("hidden", !state.currentTournament && status === "idle");
+  $("timer-form").classList.toggle("live", status !== "idle");
+  $("timer-minutes").value = suggestedMinutes();
+  $("timer-setup").classList.toggle("hidden", status !== "idle");
+  $("timer-start").classList.toggle("hidden", status !== "idle");
+  $("timer-test").classList.toggle("hidden", status !== "idle");
+  $("timer-pause").classList.toggle("hidden", status !== "running");
+  $("timer-resume").classList.toggle("hidden", status !== "paused");
+  $("timer-stop").classList.toggle("hidden", status === "idle");
+  $("timer-stop").textContent = status === "done" ? "Azzera" : "Interrompi";
+  $("timer-status").textContent = { idle: "Timer del turno", running: "Tempo rimasto", paused: "In pausa", done: "Fine turno" }[status];
+  paintTimer();
+}
+
+function paintTimer() {
+  const left = timer.status === "idle" ? (typedMinutes() || 0) * 60000 : Timer.remaining(timer, Date.now());
+  $("timer-clock").textContent = Timer.format(left);
+  $("timer-form").classList.toggle("ending", Timer.isEnding(timer, Date.now()));
+  $("timer-form").classList.toggle("done", timer.status === "done");
+}
+
+function tickTimer() {
+  if (timer.status !== "running") return;
+  if (Timer.remaining(timer, Date.now()) > 0) return paintTimer();
+  setTimer(Timer.finish(timer));
+  ring(4);
+}
+
+$("timer-minutes").addEventListener("input", () => {
+  if ($("timer-minutes").validity.valid) {
+    timer = Timer.idle(typedMinutes());
+    localStorage.setItem(TIMER_KEY, JSON.stringify(timer));
+  }
+  paintTimer();
+});
+$("timer-form").addEventListener("submit", e => {
+  e.preventDefault();
+  if (timer.status !== "idle") return;
+  unlockAudio();
+  setTimer(Timer.start(typedMinutes(), Date.now()));
+});
+$("timer-pause").onclick = () => { tickTimer(); setTimer(Timer.pause(timer, Date.now())); };
+$("timer-resume").onclick = () => { unlockAudio(); setTimer(Timer.resume(timer, Date.now())); };
+$("timer-stop").onclick = () => { stopRinging(); setTimer(Timer.reset(timer)); };
+$("timer-test").onclick = () => { unlockAudio(); ring(1); };
+document.addEventListener("visibilitychange", () => {
+  if (audio && audio.state !== "running") audio.resume();
+  tickTimer();
+  keepAwake();
+});
+// Dopo aver ricaricato la pagina il primo tocco qualsiasi riattiva il suono.
+document.addEventListener("click", () => { if (timer.status === "running") unlockAudio(); });
+setInterval(tickTimer, 250);
+renderTimer();
+keepAwake();
+
+/* ---------- Regole ---------- */
 
 $("rules-vp").innerHTML = [3, 4].map(hands => `<table class="rules-table">
   <caption>${hands} mani</caption>
