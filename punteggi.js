@@ -54,26 +54,52 @@
     return list;
   }
 
-  /** Percentuali proposte per numero di vincitori: si possono cambiare in ogni torneo. */
-  const DEFAULT_SHARES = { 3: [50, 30, 20], 4: [40, 30, 20, 10], 5: [35, 25, 20, 12, 8] };
+  /** Quote del montepremi suggerite per numero di vincitori, in percentuale. */
+  const SUGGESTED_SHARES = { 3: [45, 35, 20], 4: [40, 30, 20, 10], 5: [35, 25, 20, 12, 8] };
 
   const cents = euro => Math.round((Number(euro) || 0) * 100);
 
   /** Divide un importo in centesimi secondo i pesi, senza perdere né creare centesimi. */
   function split(total, weights) {
     const sum = weights.reduce((a, b) => a + b, 0);
-    const parts = weights.map(w => Math.floor((total * w) / sum));
-    let left = total - parts.reduce((a, b) => a + b, 0);
-    for (let i = 0; left > 0; i = (i + 1) % parts.length, left--) parts[i] += 1;
+    const exact = weights.map(w => (total * w) / sum);
+    const parts = exact.map(Math.floor);
+    const left = total - parts.reduce((a, b) => a + b, 0);
+    // I centesimi avanzati vanno a chi ha perso di più con l'arrotondamento.
+    exact.map((x, i) => [x - parts[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+      .slice(0, left).forEach(([, i]) => { parts[i] += 1; });
     return parts;
   }
 
-  /** Conti del montepremi, in centesimi. `prize`: { fee, rent, catering, cleaning, shares }. */
+  /**
+   * Porta alla forma attuale { fee, expenses, amounts } i montepremi salvati con la prima versione,
+   * che avevano tre voci di spesa e premi in percentuale. Gli importi dei premi restano gli stessi.
+   */
+  function normalizePrize(prize, playerCount) {
+    if (!prize?.shares) return prize || null;
+    const expenses = cents(prize.rent) + cents(prize.catering) + cents(prize.cleaning);
+    const pool = Math.max(0, cents(prize.fee) * playerCount - expenses);
+    return { fee: prize.fee, expenses: expenses / 100, amounts: split(pool, prize.shares).map(c => c / 100) };
+  }
+
+  /**
+   * Conti del montepremi, in centesimi. `prize`: { fee, expenses, amounts }, importi in euro.
+   * Un premio null vale quanto suggerito: ciò che resta del montepremi, diviso secondo le quote suggerite.
+   * `left` è quanto avanza dopo i premi; negativo se superano il montepremi.
+   */
   function prizePool(prize, playerCount) {
     const income = cents(prize.fee) * playerCount;
-    const expenses = cents(prize.rent) + cents(prize.catering) + cents(prize.cleaning);
+    const expenses = cents(prize.expenses);
     const pool = Math.max(0, income - expenses);
-    return { income, expenses, pool, missing: Math.max(0, expenses - income), prizes: split(pool, prize.shares) };
+    const prizes = prize.amounts.map(a => (a == null ? null : cents(a)));
+    const open = prizes.flatMap((p, i) => (p == null ? [i] : []));
+    if (open.length) {
+      const rest = Math.max(0, pool - prizes.reduce((a, b) => a + (b || 0), 0));
+      const shares = SUGGESTED_SHARES[prizes.length];
+      split(rest, open.map(i => shares[i])).forEach((amount, k) => { prizes[open[k]] = amount; });
+    }
+    const left = pool - prizes.reduce((a, b) => a + b, 0);
+    return { income, expenses, pool, missing: Math.max(0, expenses - income), prizes, left };
   }
 
   /**
@@ -104,5 +130,5 @@
     return out;
   }
 
-  return { victoryPoints, victoryRows, ranking, DEFAULT_SHARES, prizePool, awards };
+  return { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, awards };
 });

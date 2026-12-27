@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { victoryPoints, victoryRows, ranking, DEFAULT_SHARES, prizePool, awards } = require("../punteggi.js");
+const { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, awards } = require("../punteggi.js");
 
 test("soglie dei victory points", () => {
   assert.deepEqual(victoryPoints(3, 0), [10, 10]);
@@ -31,18 +31,37 @@ test("classifica: punti interi a ogni giocatore, tavolo zoppo compreso", () => {
     ["c", 4, 8, 0, 1], ["d", 4, 8, 0, 1], ["e", 6, 0, 0, 1]]);
 });
 
-test("montepremi: quote meno spese, divise senza perdere centesimi", () => {
-  for (const [n, shares] of Object.entries(DEFAULT_SHARES)) {
-    assert.equal(shares.length, Number(n));
-    assert.equal(shares.reduce((a, b) => a + b, 0), 100);
+const sum = list => list.reduce((a, b) => a + b, 0);
+
+test("montepremi: senza importi si usa il suggerimento, senza perdere centesimi", () => {
+  const p = prizePool({ fee: 15, expenses: 50, amounts: [null, null, null] }, 10);
+  assert.deepEqual([p.income, p.expenses, p.pool, p.missing, p.left], [15000, 5000, 10000, 0, 0]);
+  assert.deepEqual(p.prizes, [4500, 3500, 2000]);
+  for (const n of [3, 4, 5]) {
+    const { prizes, pool, left } = prizePool({ fee: 7.77, expenses: 3.1, amounts: Array(n).fill(null) }, 6);
+    assert.equal(sum(prizes), pool);
+    assert.equal(left, 0);
+    assert.ok(prizes.every((x, i) => !i || x <= prizes[i - 1]));
   }
-  const p = prizePool({ fee: 15, rent: 30, catering: 20.5, cleaning: 10, shares: [50, 30, 20] }, 10);
-  assert.deepEqual([p.income, p.expenses, p.pool, p.missing], [15000, 6050, 8950, 0]);
-  assert.deepEqual(p.prizes, [4475, 2685, 1790]);
-  const odd = prizePool({ fee: 0.25, shares: [35, 25, 20, 12, 8] }, 4).prizes;
-  assert.equal(odd.reduce((a, b) => a + b, 0), 100);
-  const loss = prizePool({ fee: 5, rent: 100, shares: [50, 30, 20] }, 4);
+});
+
+test("montepremi: gli importi scelti restano, il resto va alle caselle vuote", () => {
+  const p = prizePool({ fee: 10, expenses: 0, amounts: [45, null, null] }, 10);
+  assert.deepEqual(p.prizes, [4500, 3500, 2000]);
+  const q = prizePool({ fee: 10, expenses: 0, amounts: [67, null, 0] }, 10);
+  assert.deepEqual([q.prizes, q.left], [[6700, 3300, 0], 0]);
+  assert.deepEqual(prizePool({ fee: 10, expenses: 0, amounts: [50, null, null, null] }, 10).prizes, [5000, 2500, 1667, 833]);
+  assert.equal(prizePool({ fee: 10, expenses: 0, amounts: [50, 20, 10] }, 10).left, 2000);
+  assert.equal(prizePool({ fee: 10, expenses: 0, amounts: [80, 40, null] }, 10).left, -2000);
+  const loss = prizePool({ fee: 5, expenses: 100, amounts: [null, null, null] }, 4);
   assert.deepEqual([loss.pool, loss.missing, loss.prizes], [0, 8000, [0, 0, 0]]);
+});
+
+test("montepremi salvati con la prima versione: stessi premi", () => {
+  const old = normalizePrize({ fee: 15, rent: 30, catering: 20.5, cleaning: 10, shares: [50, 30, 20] }, 10);
+  assert.deepEqual(old, { fee: 15, expenses: 60.5, amounts: [44.75, 26.85, 17.9] });
+  assert.equal(prizePool(old, 10).left, 0);
+  assert.equal(normalizePrize(null, 10), null);
 });
 
 test("premi: il pari merito divide i premi delle posizioni occupate", () => {
