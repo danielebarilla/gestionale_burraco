@@ -95,7 +95,6 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;margin:0;flex:none
 .awards td{vertical-align:top}
 .round{margin-bottom:38px}
 .round-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;color:#fff;margin-bottom:14px}
-.round-head .on-felt-btn{margin-left:auto}
 .match-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px}
 .match{padding:14px 54px 16px;min-height:236px;display:flex;flex-direction:column}
 .match h3{margin-bottom:10px}

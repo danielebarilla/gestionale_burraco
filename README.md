@@ -10,7 +10,7 @@ Sito statico pubblicato con GitHub Pages e collegato a Supabase.
 - **Tavolo zoppo**: se i giocatori non sono multipli di 4, due di loro giocano uno contro uno.
 - **Montepremi**: quota a giocatore, meno affitto, catering e pulizia, diviso fra 3, 4 o 5 vincitori con percentuali modificabili. Con le coppie fisse il premio va alla coppia. Chi è a pari merito divide i premi delle posizioni che occupa.
 - **Stampe**: classifica, tavoli e segnapunti si aprono come PDF separati, già orientati e pronti da stampare.
-- **Segnapunti**: da ogni turno si stampano i fogli, tre per pagina A4 orizzontale, con turno, tavolo, mani e nomi già compilati.
+- **Segnapunti**: un foglio A4 orizzontale per tavolo, con i turni affiancati e turno, tavolo, mani e nomi già compilati. Oltre i tre turni il tavolo continua su un secondo foglio.
 - **Risultati**: si inseriscono i punti delle due parti, i victory points si calcolano da soli.
 - **Classifica**: i victory points vanno a ogni singolo giocatore. A parità contano i punti totali.
 - **Accesso con password**: gli account abilitati consultano, solo gli amministratori modificano.
