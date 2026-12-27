@@ -1,4 +1,5 @@
 @font-face{font-family:Rokkitt;font-weight:700;font-display:swap;src:url(fonts/rokkitt-700.woff2) format("woff2")}
+@font-face{font-family:"Dancing Script";font-weight:600;font-display:swap;src:url(fonts/dancingscript-600.woff2) format("woff2")}
 @font-face{font-family:"Alegreya Sans";font-weight:400;font-display:swap;src:url(fonts/alegreyasans-400.woff2) format("woff2")}
 @font-face{font-family:"Alegreya Sans";font-weight:700;font-display:swap;src:url(fonts/alegreyasans-700.woff2) format("woff2")}
 
@@ -28,8 +29,11 @@ h3{font-size:20px}
 
 /* Struttura */
 .topbar{background:var(--felt-deep);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px max(20px,calc((100vw - 1160px)/2))}
+.session-area{flex:none;max-width:100%}
 .brand{display:flex;align-items:center;gap:14px}
+.brand-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .brand strong{font:700 28px/1 var(--index)}
+.brand em{font:600 26px/1 "Dancing Script",cursive;white-space:nowrap}
 .brand-cards{display:flex;gap:3px}
 .brand-cards .suit{width:22px;height:30px;padding:5px 3px;background:var(--stock);border-radius:3px;color:var(--ink)}
 .brand-cards .suit.red{color:var(--red)}
@@ -178,6 +182,10 @@ legend{padding:0;font:700 20px/1.2 var(--index);margin-bottom:8px}
   .side-column{order:-1;position:static;max-height:none}
 }
 @media(max-width:640px){
+  .topbar{flex-wrap:wrap;gap:10px 16px;padding-inline:14px}
+  .brand strong{font-size:24px}
+  .brand em{font-size:23px}
+  .brand-cards{display:grid;grid-template-columns:1fr 1fr}
   h1{font-size:36px}
   .shell{padding:20px 14px 60px}
   .tournament-list{grid-template-columns:1fr 1fr;gap:12px}
