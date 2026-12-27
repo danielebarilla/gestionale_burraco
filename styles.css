@@ -132,6 +132,23 @@ fieldset .edit-note{margin-top:0}
 .rename-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px 14px}
 .rename-list input{margin:0}
 
+/* Regole */
+.rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.rules-wide{grid-column:1/-1}
+.rules h2{margin-bottom:10px}
+.rules ul,.rules ol{margin:0;padding-left:22px}
+.rules li{padding:3px 0}
+.rules li,.rules p{max-width:70ch}
+.rules p+ul,.rules p+table,.rules ul+p,.rules ol+p,.rules table+p{margin-top:10px}
+#tab-regole a{color:inherit}
+.rules-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.rules-table caption{text-align:left;font:700 20px/1.2 var(--index);margin-bottom:6px}
+.rules-table th,.rules-table td{text-align:left;padding:6px 0;border-top:1px solid var(--line)}
+.rules-table th{border:0;font-size:15px;color:var(--muted)}
+.rules-table :is(th,td):last-child{text-align:right;white-space:nowrap;padding-left:14px}
+.rules-table .rank{font-size:21px}
+.rules-vp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 44px;margin-top:12px}
+
 /* Accesso */
 .login-wrap{min-height:70vh;display:grid;place-items:center}
 .login{width:min(100%,400px)}
@@ -195,7 +212,7 @@ legend{padding:0;font:700 20px/1.2 var(--index);margin-bottom:8px}
   .match-grid{grid-template-columns:minmax(0,1fr)}
   .match{padding-inline:50px}
   .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .choice{grid-template-columns:1fr}
+  .choice,.rules,.rules-vp{grid-template-columns:minmax(0,1fr)}
   .row{align-items:flex-start;flex-direction:column;gap:8px}
   dialog{padding:18px}
   .sheet{padding:16px}

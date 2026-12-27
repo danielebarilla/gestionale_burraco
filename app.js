@@ -563,7 +563,9 @@ function currentAwards() {
     final: started && matches.every(isPlayed),
     list: started
       ? Punteggi.awards({
-        rows: Punteggi.ranking(t.draw_order, matches), prizes: totals.prizes, fixed: t.fixed_pairs, order: t.draw_order
+        rows: Punteggi.ranking(t.draw_order, matches),
+        prizes: totals.prizes,
+        pairs: t.fixed_pairs ? Punteggi.pairTotals(t.draw_order, state.rounds.map(r => r.matches)) : null
       })
       : totals.prizes.map((amount, i) => ({ position: i + 1, ids: [], amount }))
   };
@@ -878,7 +880,8 @@ function previewSwap() {
       : `I turni sorteggiati hanno già un risultato: ${found?.name || name} entra dal prossimo turno che aggiungi.`;
     if (state.rounds.some(r => r.matches.some(m => isPlayed(m)
       && [...m.side_a_player_ids, ...m.side_b_player_ids].includes(out)))) {
-      text += ` I punti già fatti restano a ${outName}.`;
+      text += ` I punti già fatti restano a ${outName}`
+        + (state.currentTournament.fixed_pairs ? " in classifica e valgono ancora per il premio della coppia." : ".");
     }
     if (!found) text += ` ${name} non è in anagrafica e verrà aggiunto: controlla che il nome sia scritto bene.`;
   }
@@ -1107,6 +1110,13 @@ function selectTab(name) {
   document.querySelectorAll(".tab-panel").forEach(x => x.classList.toggle("hidden", x.id !== `tab-${name}`));
   if (name === "utenti") loadUsers();
 }
+
+$("rules-vp").innerHTML = [3, 4].map(hands => `<table class="rules-table">
+  <caption>${hands} mani</caption>
+  <thead><tr><th>Differenza</th><th>VP</th></tr></thead>
+  <tbody>${Punteggi.victoryRows(hands).map(r => `<tr>
+    <td>${r.from === "Oltre" ? `Oltre ${r.to}` : `Da ${r.from} a ${r.to}`}</td><td><b class="rank">${r.vp}</b></td></tr>`).join("")}</tbody>
+</table>`).join("");
 
 document.querySelectorAll(".tab").forEach(b => { b.onclick = () => selectTab(b.dataset.tab); });
 document.querySelectorAll("[data-close]").forEach(b => { b.onclick = () => $(b.dataset.close).close(); });

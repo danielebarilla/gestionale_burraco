@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f4633">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>Gestionale torneo di Burraco</title>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -58,6 +58,7 @@
       <nav class="tabs" aria-label="Sezioni">
         <button class="tab active" data-tab="tornei">Tornei</button>
         <button class="tab" data-tab="giocatori">Giocatori</button>
+        <button class="tab" data-tab="regole">Regole</button>
         <button class="tab admin-only" data-tab="utenti">Utenti</button>
       </nav>
 
@@ -83,6 +84,106 @@
             <span id="player-count" class="muted"></span>
           </div>
           <div id="player-list"></div>
+        </div>
+      </section>
+
+      <section id="tab-regole" class="tab-panel hidden">
+        <div class="section-head">
+          <div>
+            <h1>Regole</h1>
+            <p>Riassunto del <a href="https://fibur.it/codice_di_gara.php" target="_blank" rel="noopener">Codice di gara 2026 della Federazione Italiana Burraco</a>. In caso di dubbio vale il testo ufficiale.</p>
+          </div>
+        </div>
+        <div class="rules">
+          <section class="sheet">
+            <h2>Preparazione</h2>
+            <ul>
+              <li>Si gioca con due mazzi da 54 carte, quindi 108 carte con quattro jolly.</li>
+              <li>Ogni giocatore riceve 11 carte. Si preparano anche due pozzetti coperti da 11 carte.</li>
+              <li>Le carte rimaste formano il tallone. La prima si scopre e dà inizio al monte degli scarti.</li>
+            </ul>
+          </section>
+          <section class="sheet">
+            <h2>Il turno</h2>
+            <ol>
+              <li>Peschi una carta dal tallone, oppure raccogli tutto il monte degli scarti.</li>
+              <li>Se vuoi, cali nuovi giochi o aggiungi carte a quelli della tua coppia.</li>
+              <li>Scarti una carta. Dopo lo scarto non puoi fare altro.</li>
+            </ol>
+            <p>Se raccogli un monte di una sola carta, non puoi scartare subito quella stessa carta, a meno che tu ne abbia in mano un’altra uguale.</p>
+          </section>
+          <section class="sheet">
+            <h2>Giochi e matte</h2>
+            <ul>
+              <li><strong>Combinazione:</strong> almeno tre carte dello stesso valore.</li>
+              <li><strong>Sequenza:</strong> almeno tre carte consecutive dello stesso seme. L’asso sta prima del 2 o dopo il re.</li>
+              <li><strong>Matte:</strong> sono i jolly e i 2, detti pinelle. Ogni gioco ne può avere una sola, e non si calano giochi di sole matte.</li>
+              <li>Una pinella può valere come 2 naturale nella sequenza del suo seme: in quel caso non conta come matta.</li>
+              <li>In una sequenza la matta resta dov’è finché non la sostituisci con la carta che rappresenta.</li>
+            </ul>
+          </section>
+          <section class="sheet">
+            <h2>Burraco</h2>
+            <p>È un gioco di almeno sette carte.</p>
+            <table class="rules-table"><tbody>
+            <tr><td><strong>Pulito:</strong> senza matte</td><td><b class="rank">200</b></td></tr>
+            <tr><td><strong>Semipulito:</strong> almeno sette carte naturali di seguito, o sette uguali, più una matta</td><td><b class="rank">150</b></td></tr>
+            <tr><td><strong>Sporco:</strong> con una matta, negli altri casi</td><td><b class="rank">100</b></td></tr>
+            </tbody></table>
+          </section>
+          <section class="sheet">
+            <h2>Pozzetto</h2>
+            <ul>
+              <li>Lo prende il primo giocatore di ogni coppia che finisce le carte in mano.</li>
+              <li><strong>In diretta:</strong> cali tutte le carte senza scartare e continui a giocare con il pozzetto.</li>
+              <li><strong>Con lo scarto:</strong> finisci le carte scartando l’ultima. Puoi guardare il pozzetto dopo lo scarto del tuo compagno e lo giochi dal turno seguente.</li>
+            </ul>
+          </section>
+          <section class="sheet">
+            <h2>Chiusura</h2>
+            <p>Per chiudere servono tutte e tre le cose:</p>
+            <ul>
+              <li>la coppia ha preso il pozzetto;</li>
+              <li>la coppia ha almeno un burraco;</li>
+              <li>chi chiude finisce le carte con uno scarto, che non può essere una matta.</li>
+            </ul>
+            <p>Le ultime due carte del tallone non si giocano: la mano finisce con lo scarto di chi ha pescato la terzultima, senza premio di chiusura.</p>
+          </section>
+          <section class="sheet">
+            <h2>Punti della mano</h2>
+            <table class="rules-table"><tbody>
+            <tr><td>Jolly</td><td><b class="rank">30</b></td></tr>
+            <tr><td>Pinella (2)</td><td><b class="rank">20</b></td></tr>
+            <tr><td>Asso</td><td><b class="rank">15</b></td></tr>
+            <tr><td>Re, donna, fante, 10, 9, 8</td><td><b class="rank">10</b></td></tr>
+            <tr><td>7, 6, 5, 4, 3</td><td><b class="rank">5</b></td></tr>
+            <tr><td>Chiusura</td><td><b class="rank">+100</b></td></tr>
+            <tr><td>Pozzetto non preso</td><td><b class="rank">−100</b></td></tr>
+            </tbody></table>
+            <p>Ai burraco si sommano le carte calate e si tolgono quelle rimaste in mano. Un pozzetto preso ma non giocato si toglie al valore delle sue carte. Se nessuna coppia prende il pozzetto, i 100 punti non si tolgono.</p>
+          </section>
+          <section class="sheet">
+            <h2>Durata del turno</h2>
+            <table class="rules-table"><tbody>
+            <tr><td>Turno da 3 mani</td><td><b class="rank">32 minuti</b></td></tr>
+            <tr><td>Turno da 4 mani</td><td><b class="rank">42 minuti</b></td></tr>
+            </tbody></table>
+            <p>Chi organizza può ridurla al massimo di due minuti.</p>
+          </section>
+          <section class="sheet rules-wide">
+            <h2>Victory points</h2>
+            <p>A fine turno la differenza fra i punti delle due coppie diventa victory points.</p>
+            <div id="rules-vp" class="rules-vp"></div>
+          </section>
+          <section class="sheet rules-wide">
+            <h2>Regole dei nostri tornei</h2>
+            <p>Queste sono scelte di questo gestionale, non del Codice di gara.</p>
+            <ul>
+              <li><strong>Classifica individuale:</strong> i victory points della coppia vanno per intero a ciascun giocatore. A parità contano i punti totali.</li>
+              <li><strong>Tavolo zoppo:</strong> se restano due giocatori fuori dai tavoli da quattro, giocano uno contro uno con le stesse regole e ognuno fa punti per sé.</li>
+              <li><strong>Sostituzioni:</strong> chi entra gioca dai turni senza risultato. I punti già fatti restano a chi li ha giocati e, con le coppie fisse, valgono ancora per il premio della coppia.</li>
+            </ul>
+          </section>
         </div>
       </section>
 
@@ -264,11 +365,11 @@
   <div id="toast" popover="manual" class="toast" role="status" aria-live="polite"></div>
 
   <!-- Cambiare ?v= a ogni pubblicazione, così i browser non usano file vecchi -->
-  <script src="config.js?v=7"></script>
+  <script src="config.js?v=8"></script>
   <script src="vendor/jspdf-4.2.1.umd.min.js"></script>
-  <script src="punteggi.js?v=7"></script>
-  <script src="sorteggio.js?v=7"></script>
-  <script src="stampe.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="punteggi.js?v=8"></script>
+  <script src="sorteggio.js?v=8"></script>
+  <script src="stampe.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
