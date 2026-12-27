@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f4633">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>Burraco: gestione tornei</title>
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -149,6 +149,69 @@
     </form>
   </dialog>
 
+  <!-- CONFERMA PRIMA DEL SORTEGGIO -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form id="confirm-form" method="dialog">
+      <div class="dialog-head">
+        <h2 id="confirm-title">Controlla prima di sorteggiare</h2>
+        <button type="button" class="icon-button" data-close="confirm-dialog" aria-label="Chiudi">×</button>
+      </div>
+      <p class="warning"><strong>Dopo il sorteggio numero di giocatori, coppie e tavoli non si cambiano:</strong>
+        in caso di errore bisogna eliminare il torneo e rifare tutto da capo. Controlla bene i dati e che i nomi siano scritti correttamente.</p>
+      <div id="confirm-summary"></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="confirm-dialog">Torna a correggere</button>
+        <button class="primary" type="submit">È tutto giusto, sorteggia</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- CORREZIONI DOPO IL SORTEGGIO -->
+  <dialog id="edit-dialog" class="wide" aria-labelledby="edit-title">
+    <form id="edit-form" method="dialog">
+      <div class="dialog-head">
+        <h2 id="edit-title">Correggi nomi e dati</h2>
+        <button type="button" class="icon-button" data-close="edit-dialog" aria-label="Chiudi">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="span-2">Nome del torneo<input id="e-name" required maxlength="90"></label>
+        <label>Data<input id="e-date" type="date"></label>
+        <label>Mani per turno
+          <select id="e-hands"><option value="3">3 mani</option><option value="4">4 mani</option></select>
+        </label>
+      </div>
+      <p id="e-hands-note" class="muted small edit-note">Le mani non si cambiano più: ci sono già risultati, e i victory points dipendono da quelle.</p>
+      <fieldset>
+        <legend>Nomi dei giocatori</legend>
+        <p class="muted small edit-note">La correzione vale anche in anagrafica e negli altri tornei. Tavoli e risultati restano uguali.</p>
+        <div id="e-players" class="rename-list"></div>
+      </fieldset>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="edit-dialog">Annulla</button>
+        <button class="primary" type="submit">Salva correzioni</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- SOSTITUZIONE DI UN GIOCATORE -->
+  <dialog id="swap-dialog" aria-labelledby="swap-title">
+    <form id="swap-form" method="dialog">
+      <div class="dialog-head">
+        <h2 id="swap-title">Sostituisci un giocatore</h2>
+        <button type="button" class="icon-button" data-close="swap-dialog" aria-label="Chiudi">×</button>
+      </div>
+      <p class="muted">Un’altra persona gioca al suo posto nei turni senza risultato, solo in questo torneo. Se il nome è solo scritto male, usa «Correggi nomi e dati».</p>
+      <label>Esce<select id="s-out" required></select></label>
+      <label>Entra<input id="s-in" list="s-names" required maxlength="90" autocomplete="off" placeholder="Nome e cognome"></label>
+      <datalist id="s-names"></datalist>
+      <p id="s-summary" class="summary" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="swap-dialog">Annulla</button>
+        <button id="s-submit" class="primary" type="submit">Sostituisci</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- NUOVO / MODIFICA GIOCATORE -->
   <dialog id="player-dialog" aria-labelledby="player-dialog-title">
     <form id="player-form" method="dialog">
@@ -198,14 +261,14 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" popover="manual" class="toast" role="status" aria-live="polite"></div>
 
   <!-- Cambiare ?v= a ogni pubblicazione, così i browser non usano file vecchi -->
-  <script src="config.js?v=6"></script>
+  <script src="config.js?v=7"></script>
   <script src="vendor/jspdf-4.2.1.umd.min.js"></script>
-  <script src="punteggi.js?v=6"></script>
-  <script src="sorteggio.js?v=6"></script>
-  <script src="stampe.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="punteggi.js?v=7"></script>
+  <script src="sorteggio.js?v=7"></script>
+  <script src="stampe.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

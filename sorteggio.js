@@ -84,6 +84,7 @@
     const tables = [];
     let lamePair = null;
     let cost = 0;
+    let lameCost = 0; // Se qualcuno torna al tavolo zoppo si preferisce un altro sorteggio.
 
     if (fixed) {
       for (const [p, q] of roundRobin(toPairs(order), round)) {
@@ -97,6 +98,7 @@
         const visits = pair => pair.reduce(
           (sum, id) => sum + count(now.lame, id) * 1000 + count(past.lame, id), 0);
         lamePair = pairs.reduce((best, pair) => (visits(pair) < visits(best) ? pair : best));
+        lameCost = lamePair.reduce((sum, id) => sum + count(now.lame, id), 0) * 5000;
         pairs = pairs.filter(pair => pair !== lamePair);
       }
       const matchCost = (p, q) => {
@@ -110,7 +112,7 @@
       };
       const total = list => toPairs(list).reduce((sum, [p, q]) => sum + matchCost(p, q), 0);
       const seated = improve(pairs, total, rng, pairs.length > 2 ? pairs.length * 30 : 0);
-      cost = seated.cost;
+      cost = seated.cost + lameCost;
       for (const [a, b] of toPairs(seated.items)) tables.push({ a, b });
     }
 
@@ -187,5 +189,17 @@
     return improve(shuffle(players, rng), cost, rng, 2000).items;
   }
 
-  return { drawTournament, drawExtraRound, drawPairs, maxRounds, tally };
+  /**
+   * Mette `incoming` al posto di `outgoing` nei tavoli senza risultato. Quelli già giocati non
+   * cambiano: i punti restano a chi li ha fatti. Restituisce solo i tavoli modificati.
+   */
+  function substitute({ matches, outgoing, incoming }) {
+    const swap = ids => ids.map(id => (id === outgoing ? incoming : id));
+    return matches.filter(m => !m.played && [...m.a, ...m.b].includes(outgoing)).map(m => {
+      if ([...m.a, ...m.b].includes(incoming)) throw new Error("Questa persona gioca già a uno di quei tavoli.");
+      return { ...m, a: swap(m.a), b: swap(m.b) };
+    });
+  }
+
+  return { substitute, drawTournament, drawExtraRound, drawPairs, maxRounds, tally };
 });
