@@ -8,6 +8,8 @@ Sito statico pubblicato con GitHub Pages e collegato a Supabase.
 - **Tornei**: si scelgono i partecipanti (numero pari, almeno 4), le mani per turno (3 o 4) e i turni. I tavoli si sorteggiano subito per tutti i turni.
 - **Coppie variabili o fisse**: con le fisse si indica chi gioca con chi, oppure si sorteggiano le coppie.
 - **Tavolo zoppo**: se i giocatori non sono multipli di 4, due di loro giocano uno contro uno.
+- **Conferma e correzioni**: prima del sorteggio si ricontrollano dati e nomi. Dopo si possono correggere i nomi dei giocatori, il nome e la data del torneo e, finché non ci sono risultati, le mani.
+- **Sostituzioni**: una persona può prendere il posto di un'altra nei turni senza risultato. I punti già fatti restano a chi li ha giocati, anche nel conteggio della coppia fissa per il montepremi.
 - **Montepremi**: quota giocatore meno spese, diviso fra 3, 4 o 5 vincitori con premi in euro a scelta. Le caselle vuote valgono l'importo suggerito in grigio (per 3 vincitori circa 45, 35 e 20% del montepremi, in multipli della quota o di un suo divisore, così si paga con i soldi incassati). Quello che avanza dai premi passa alle spese. Con le coppie fisse il premio va alla coppia. Chi è a pari merito divide i premi delle posizioni che occupa.
 - **Stampe**: classifica, tavoli e segnapunti si aprono come PDF separati, già orientati e pronti da stampare.
 - **Segnapunti**: un foglio A4 orizzontale per tavolo, con i turni affiancati e turno, tavolo, mani e nomi già compilati. Oltre i tre turni il tavolo continua su un secondo foglio.

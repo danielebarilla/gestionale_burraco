@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { drawTournament, drawExtraRound, drawPairs, maxRounds, tally } = require("../sorteggio.js");
+const { drawTournament, drawExtraRound, drawPairs, substitute, maxRounds, tally } = require("../sorteggio.js");
 
 const ids = n => Array.from({ length: n }, (_, i) => `g${String(i).padStart(2, "0")}`);
 const max = map => Math.max(0, ...map.values());
@@ -89,4 +89,15 @@ test("coppie a sorte evitano i compagni già avuti", () => {
 test("numeri non validi rifiutati", () => {
   assert.throws(() => drawTournament({ players: ids(7), rounds: 1 }), /pari/);
   assert.throws(() => drawTournament({ players: ids(2), rounds: 1 }), /almeno 4/);
+});
+
+test("sostituzione: cambia solo nei tavoli senza risultato", () => {
+  const matches = [
+    { a: ["a", "b"], b: ["c", "d"], played: true },
+    { a: ["c", "a"], b: ["b", "d"], played: false },
+    { a: ["e", "f"], b: ["g", "h"], played: false }
+  ];
+  assert.deepEqual(substitute({ matches, outgoing: "a", incoming: "x" }),
+    [{ a: ["c", "x"], b: ["b", "d"], played: false }]);
+  assert.throws(() => substitute({ matches, outgoing: "a", incoming: "d" }), /gioca già/);
 });

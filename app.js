@@ -34,6 +34,11 @@ let toastTimer;
 function toast(msg) {
   const el = $("toast");
   el.textContent = msg;
+  // Come popover il messaggio sta sopra anche alle finestre aperte.
+  if (el.showPopover) {
+    if (el.matches(":popover-open")) el.hidePopover();
+    el.showPopover();
+  }
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 4000);
@@ -235,6 +240,11 @@ async function deletePlayer(id) {
     toast(`${playerName(id)} ha già giocato un torneo e non si può eliminare.`);
     return;
   }
+  // Chi è stato sostituito non è più fra i partecipanti, ma ha i suoi risultati.
+  const past = await sb.from("matches").select("id")
+    .or(`side_a_player_ids.cs.{${id}},side_b_player_ids.cs.{${id}}`).limit(1);
+  if (past.error) return toast(past.error.message);
+  if (past.data.length) return toast(`${playerName(id)} ha già giocato un torneo e non si può eliminare.`);
   if (!confirm(`Eliminare ${playerName(id)} dall’anagrafica?`)) return;
   const { error } = await sb.from("players").delete().eq("id", id);
   if (error) return toast(error.message);
@@ -390,7 +400,31 @@ $("t-draw-pairs").onclick = () => {
   renderCouples();
 };
 
+/** Prima del sorteggio si mostra tutto ciò che è stato inserito, perché dopo i tavoli non cambiano. */
 onSubmit("tournament-form", async () => {
+  const { picked } = state.draft;
+  const fixed = isFixed();
+  const prize = draftPrize.read();
+  const names = picked.map(id => escapeHtml(playerName(id)));
+  const list = fixed
+    ? picked.flatMap((_, i) => (i % 2 ? [] : [`${names[i]} e ${names[i + 1]}`]))
+    : [...names].sort((a, b) => a.localeCompare(b, "it"));
+  const facts = [
+    ["Torneo", escapeHtml($("t-name").value.trim())],
+    ["Data", formatDate($("t-date").value)],
+    ["Partita", `${plural(Number($("t-rounds").value), "turno", "turni")} da ${$("t-hands").value} mani`],
+    ["Coppie", fixed ? "Fisse" : "Variabili"]
+  ];
+  if (prize) facts.push(["Montepremi", euro(Punteggi.prizePool(prize, picked.length).pool)]);
+
+  $("confirm-summary").innerHTML = `
+    <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+    <h3>${picked.length} giocatori</h3>
+    <ol class="name-list">${list.map(n => `<li>${n}</li>`).join("")}</ol>`;
+  $("confirm-dialog").showModal();
+});
+
+onSubmit("confirm-form", async () => {
   const { picked, history } = state.draft;
   const fixed = isFixed();
   const prize = draftPrize.read();
@@ -409,6 +443,7 @@ onSubmit("tournament-form", async () => {
   if (error) return toast(error.message);
 
   const saved = prize ? await sb.from("tournaments").update({ prize }).eq("id", id) : {};
+  $("confirm-dialog").close();
   $("tournament-dialog").close();
   await loadAll();
   await openTournament(id);
@@ -626,6 +661,8 @@ function renderTournamentDetail() {
         ${state.rounds.length ? `<button id="print-sheets" class="on-felt-btn">Stampa segnapunti</button>` : ""}
         <button id="print-ranking" class="on-felt-btn">Stampa classifica</button>
         <button id="print-tables" class="on-felt-btn">Stampa tavoli</button>
+        ${isAdmin() ? `<button id="edit-tournament" class="on-felt-btn">Correggi nomi e dati</button>` : ""}
+        ${isAdmin() && t.draw_order ? `<button id="swap-player" class="on-felt-btn">Sostituisci un giocatore</button>` : ""}
         ${isAdmin() ? `<button id="delete-tournament" class="on-felt-btn">Elimina torneo</button>` : ""}
       </div>
     </div>
@@ -644,6 +681,8 @@ function renderTournamentDetail() {
   if ($("edit-prize")) $("edit-prize").onclick = openPrizeDialog;
   if (isAdmin()) {
     $("new-round").onclick = addRound;
+    $("edit-tournament").onclick = openEditDialog;
+    if ($("swap-player")) $("swap-player").onclick = openSwapDialog;
     $("delete-tournament").onclick = deleteTournament;
   }
   document.querySelectorAll("[data-score-match]").forEach(b => {
@@ -746,6 +785,147 @@ async function deleteTournament() {
   toast("Torneo eliminato");
 }
 
+/* ---------- Correzioni dopo il sorteggio ---------- */
+
+/** Tutti quelli che compaiono nel torneo, compreso chi è stato sostituito dopo aver giocato. */
+function tournamentPlayers() {
+  const ids = state.rounds.flatMap(r => r.matches.flatMap(m => [...(m.side_a_player_ids || []), ...(m.side_b_player_ids || [])]));
+  return [...new Set([...(state.currentTournament.draw_order || []), ...ids])]
+    .map(id => state.players.find(p => p.id === id)).filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name, "it"));
+}
+
+function openEditDialog() {
+  const t = state.currentTournament;
+  const played = state.rounds.some(r => r.matches.some(isPlayed));
+  $("e-name").value = t.name;
+  $("e-date").value = t.event_date || "";
+  $("e-hands").value = t.hands;
+  $("e-hands").disabled = played;
+  $("e-hands-note").classList.toggle("hidden", !played);
+  $("e-players").innerHTML = tournamentPlayers().map(p => `
+    <input data-rename="${p.id}" value="${escapeHtml(p.name)}" maxlength="90" required aria-label="Nome di ${escapeHtml(p.name)}">`).join("");
+  $("edit-dialog").showModal();
+}
+
+onSubmit("edit-form", async () => {
+  const t = state.currentTournament;
+  const name = $("e-name").value.trim();
+  if (!name) return toast("Scrivi il nome del torneo.");
+  const names = new Map([...document.querySelectorAll("[data-rename]")].map(i => [i.dataset.rename, cleanName(i.value)]));
+
+  const taken = new Set();
+  for (const p of state.players) {
+    const next = names.get(p.id) ?? p.name;
+    if (!next) return toast("Ogni giocatore deve avere un nome.");
+    // Un doppione già presente in anagrafica non blocca le altre correzioni.
+    if (names.has(p.id) && next !== p.name && state.players.some(o => o.id !== p.id
+      && (names.get(o.id) ?? o.name).toLowerCase() === next.toLowerCase())) taken.add(next);
+  }
+  if (taken.size) return toast(`${[...taken].join(", ")}: il nome è già di un altro giocatore in anagrafica.`);
+
+  const renamed = state.players.filter(p => names.has(p.id) && names.get(p.id) !== p.name)
+    .map(p => ({ id: p.id, name: names.get(p.id) }));
+  if (renamed.length) {
+    const { error } = await sb.from("players").upsert(renamed);
+    if (error) return toast(error.message);
+  }
+  const { error } = await sb.from("tournaments").update({
+    name, event_date: $("e-date").value || null, hands: Number($("e-hands").value)
+  }).eq("id", t.id);
+  if (error) return toast(error.message);
+
+  $("edit-dialog").close();
+  await loadAll();
+  await openTournament(t.id);
+  toast("Correzioni salvate");
+});
+
+/* ---------- Sostituzione di un giocatore ---------- */
+
+/** Tavoli che passano a chi entra. */
+const swappedTables = (rounds, outgoing, incoming) => Sorteggio.substitute({
+  matches: rounds.flatMap(r => r.matches.map(m => ({ ...toTable(m), m, round: r.round_no, played: isPlayed(m) }))),
+  outgoing, incoming
+});
+
+function openSwapDialog() {
+  const inside = [...state.currentTournament.draw_order].sort((a, b) => playerName(a).localeCompare(playerName(b), "it"));
+  $("s-out").innerHTML = `<option value="">Scegli chi esce</option>`
+    + inside.map(id => `<option value="${id}">${escapeHtml(playerName(id))}</option>`).join("");
+  $("s-in").value = "";
+  $("s-names").innerHTML = state.players.filter(p => !inside.includes(p.id))
+    .map(p => `<option value="${escapeHtml(p.name)}"></option>`).join("");
+  previewSwap();
+  $("swap-dialog").showModal();
+}
+
+function previewSwap() {
+  const out = $("s-out").value;
+  const name = cleanName($("s-in").value);
+  const found = findByName(name);
+  const inside = found && state.currentTournament.draw_order.includes(found.id);
+  let text = "Scegli chi esce e scrivi chi entra.";
+
+  if (inside) text = `${found.name} partecipa già a questo torneo.`;
+  else if (out && name) {
+    const outName = playerName(out);
+    const next = state.rounds.flatMap(r => r.matches
+      .filter(m => !isPlayed(m) && [...m.side_a_player_ids, ...m.side_b_player_ids].includes(out))
+      .map(m => `turno ${r.round_no} al tavolo ${m.table_no}`));
+    text = next.length
+      ? `${found?.name || name} prende il posto di ${outName}: ${next.join(", ")}.`
+      : `I turni sorteggiati hanno già un risultato: ${found?.name || name} entra dal prossimo turno che aggiungi.`;
+    if (state.rounds.some(r => r.matches.some(m => isPlayed(m)
+      && [...m.side_a_player_ids, ...m.side_b_player_ids].includes(out)))) {
+      text += ` I punti già fatti restano a ${outName}.`;
+    }
+    if (!found) text += ` ${name} non è in anagrafica e verrà aggiunto: controlla che il nome sia scritto bene.`;
+  }
+  $("s-summary").textContent = text;
+  $("s-submit").disabled = !out || !name || !!inside;
+}
+
+$("s-out").addEventListener("change", previewSwap);
+$("s-in").addEventListener("input", previewSwap);
+
+onSubmit("swap-form", async () => {
+  const t = state.currentTournament;
+  const out = $("s-out").value;
+  const name = cleanName($("s-in").value);
+
+  // Si rileggono i tavoli: un risultato può essere stato inserito da un altro dispositivo.
+  const fresh = await sb.from("rounds").select("*,matches(*,match_scores(*))").eq("tournament_id", t.id);
+  if (fresh.error) return toast(fresh.error.message);
+
+  let player = findByName(name);
+  if (!player) {
+    const added = await sb.from("players").insert({ name }).select().single();
+    if (added.error) return toast(added.error.message);
+    player = added.data;
+    state.players.push(player);
+  }
+
+  const label = ids => ids.map(playerName).join(" / ");
+  const rows = swappedTables(fresh.data, out, player.id).map(({ m, a, b }) => ({
+    id: m.id, round_id: m.round_id, table_no: m.table_no,
+    side_a_player_ids: a, side_b_player_ids: b, side_a_label: label(a), side_b_label: label(b)
+  }));
+  if (rows.length) {
+    const { error } = await sb.from("matches").upsert(rows);
+    if (error) return toast(error.message);
+  }
+  // L'ordine sorteggiato si aggiorna per ultimo: se si interrompe prima, basta ripetere la sostituzione.
+  const { error } = await sb.from("tournaments")
+    .update({ draw_order: t.draw_order.map(id => (id === out ? player.id : id)) }).eq("id", t.id);
+  if (error) return toast(error.message);
+
+  $("swap-dialog").close();
+  await loadAll();
+  await openTournament(t.id);
+  toast(`${player.name} sostituisce ${playerName(out)}`);
+});
+
 /* ---------- Risultati ---------- */
 
 function openScoreDialog(matchId) {
@@ -753,8 +933,8 @@ function openScoreDialog(matchId) {
   if (!m) return;
   state.currentMatch = m;
   $("score-title").textContent = `Risultato del tavolo ${m.table_no}`;
-  $("score-a-label").textContent = m.side_a_label;
-  $("score-b-label").textContent = m.side_b_label;
+  $("score-a-label").textContent = sideNames(m.side_a_player_ids, m.side_a_label).join(" / ");
+  $("score-b-label").textContent = sideNames(m.side_b_player_ids, m.side_b_label).join(" / ");
   $("score-a").value = scoreOf(m, "A")?.match_points ?? "";
   $("score-b").value = scoreOf(m, "B")?.match_points ?? "";
   previewScore();
