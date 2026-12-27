@@ -602,7 +602,6 @@ const isLame = m => state.currentTournament.mode === "pairs" && m.side_a_player_
 
 function renderTournamentDetail() {
   const t = state.currentTournament;
-  document.body.classList.remove("printing");
 
   $("tournament-detail").innerHTML = `
     <button id="back-tournaments" class="ghost no-print">Tutti i tornei</button>
@@ -785,91 +784,83 @@ onSubmit("score-form", async () => {
 
 /* ---------- Stampa ---------- */
 
-/**
- * Stampa solo `html`, su fogli `portrait` o `landscape`.
- * Il contenuto resta pronto anche dopo `afterprint`: alcuni browser lo segnalano subito e poi
- * reimpaginano, per esempio quando si cambia orientamento. A schermo non si vede.
- */
-function printOnly(html, orientation) {
-  $("print-area").innerHTML = html;
-  $("print-page").textContent = `@page { size: A4 ${orientation}; margin: ${orientation === "landscape" ? 8 : 14}mm }`;
-  document.body.classList.add("printing");
-  window.print();
+/** Apre il PDF in una nuova scheda; se il browser la blocca, lo scarica. */
+function openPdf(doc, filename) {
+  const url = URL.createObjectURL(doc.output("blob"));
+  if (!window.open(url, "_blank")) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
 }
 
-const printHead = title => `<h1>${title}</h1>
-  <p>${escapeHtml(state.currentTournament.name)}, ${formatDate(state.currentTournament.event_date)}</p>`;
+const sideNames = (ids, label) => (ids?.length ? ids.map(playerName) : [label]);
+const printSubtitle = () => `${state.currentTournament.name}, ${formatDate(state.currentTournament.event_date)}`;
+
+function printScoreSheets(round) {
+  const { hands, name } = state.currentTournament;
+  openPdf(Stampe.scoreSheets(jspdf.jsPDF, {
+    title: `Segnapunti ${name}, turno ${round.round_no}`,
+    hands,
+    round: round.round_no,
+    tables: round.matches.map(m => ({
+      no: m.table_no,
+      a: sideNames(m.side_a_player_ids, m.side_a_label),
+      b: sideNames(m.side_b_player_ids, m.side_b_label)
+    }))
+  }), `segnapunti-turno-${round.round_no}.pdf`);
+}
 
 function printRanking() {
   const t = state.currentTournament;
-  const awards = t.prize && t.draw_order ? currentAwards() : null;
-  printOnly(`<div class="plain">${printHead("Classifica")}
-    ${renderRanking()}
-    ${awards ? `<section><h2>Premi${awards.final ? "" : " provvisori"}</h2>
-      <table class="ranking awards"><tbody>${awardRows(awards.list)}</tbody></table></section>` : ""}
-  </div>`, "portrait");
+  const matches = state.rounds.flatMap(r => r.matches);
+  const blocks = [];
+  if (matches.some(isPlayed)) {
+    blocks.push({
+      columns: [
+        { title: "Pos.", share: 0.1, bold: true }, { title: "Giocatore", share: 0.45 },
+        { title: "Vinte", share: 0.15, align: "right" }, { title: "Punti", share: 0.15, align: "right" },
+        { title: "VP", share: 0.15, align: "right", bold: true }
+      ],
+      rows: Punteggi.ranking(t.draw_order || [], matches)
+        .map(r => [r.position, playerName(r.id), `${r.won} su ${r.played}`, r.mp, r.vp])
+    });
+  }
+  if (t.prize && t.draw_order) {
+    const { final, list } = currentAwards();
+    blocks.push({
+      heading: final ? "Premi" : "Premi provvisori",
+      columns: [
+        { title: "Pos.", share: 0.1, bold: true }, { title: "Vincitore", share: 0.6 },
+        { title: "Premio", share: 0.3, align: "right", bold: true }
+      ],
+      rows: list.map(a => [a.position, a.ids.length ? a.ids.map(playerName) : "Da assegnare", euro(a.amount)])
+    });
+  }
+  if (!blocks.length) return toast("La classifica si stampa dopo il primo risultato.");
+  openPdf(Stampe.report(jspdf.jsPDF, { title: "Classifica", subtitle: printSubtitle(), blocks }), "classifica.pdf");
 }
 
 function printTables() {
-  const names = (ids, label) => (ids?.length ? ids.map(playerName) : [label]).map(escapeHtml).join("<br>");
-  printOnly(`<div class="plain">${printHead("Tavoli")}
-    ${state.rounds.map(r => `<section>
-      <h2>Turno ${r.round_no}</h2>
-      <table class="tables">
-        <thead><tr><th>Tavolo</th><th>Giocatori</th><th>Avversari</th><th>VP</th></tr></thead>
-        <tbody>${r.matches.map(m => `<tr>
-          <td>${m.table_no}${isLame(m) ? " zoppo" : ""}</td>
-          <td>${names(m.side_a_player_ids, m.side_a_label)}</td>
-          <td>${names(m.side_b_player_ids, m.side_b_label)}</td>
-          <td>${isPlayed(m) ? `${scoreOf(m, "A").victory_points}-${scoreOf(m, "B").victory_points}` : ""}</td>
-        </tr>`).join("")}</tbody>
-      </table></section>`).join("")}
-  </div>`, "portrait");
-}
-
-/* Segnapunti: tre per foglio A4 orizzontale */
-
-function scoreSheet(round, m) {
-  const { hands } = state.currentTournament;
-  const lame = m.side_a_player_ids?.length === 1;
-  const names = [m.side_a_player_ids || [], m.side_b_player_ids || []].map(ids => ids.map(playerName));
-  const cell = (side, i) => `<td class="name">${escapeHtml(names[side][i] || "")}</td>`;
-  const blank = "<td></td><td></td>";
-
-  const handRows = Array.from({ length: hands }, (_, i) => `
-    <tr class="dotted"><td>mano ${i + 1}</td><td>Base</td>${blank}</tr>
-    <tr class="dotted"><td></td><td>Punti</td>${blank}</tr>
-    <tr class="total"><td></td><td>Totale</td>${blank}</tr>`).join("");
-
-  return `<section class="score-sheet hands-${hands}">
-    <h2>Segnapunti ufficiale Burraco</h2>
-    <table class="sheet-main">
-      <colgroup><col style="width:18%"><col style="width:17%"><col><col></colgroup>
-      <tr class="heads"><td></td><td></td><td>${lame ? "Giocatore" : "Coppia"}</td><td>${lame ? "Giocatore" : "Coppia"}</td></tr>
-      <tr class="names"><td>Turno</td><td>n. <b>${round.round_no}</b></td>${cell(0, 0)}${cell(1, 0)}</tr>
-      <tr class="names last"><td>Tavolo</td><td>n. <b>${m.table_no}</b></td>${cell(0, 1)}${cell(1, 1)}</tr>
-      ${handRows}
-      <tr class="dotted"><td colspan="2" class="right"><i>somme da sottrarre</i></td>${blank}</tr>
-      <tr class="total"><td colspan="2">Differenze (+/-)</td>${blank}</tr>
-      <tr class="vp"><td colspan="2" class="right">Victory Points</td>${blank}</tr>
-    </table>
-    <h2>Victory points</h2>
-    <table class="sheet-vp">
-      <tr><td colspan="2">Differenze</td><td rowspan="2">Victory point</td></tr>
-      <tr class="shade"><td>da</td><td>a</td></tr>
-      ${Punteggi.victoryRows(hands).map((r, i) => `<tr class="${i % 2 ? "shade" : ""}">
-        <td>${r.from}</td><td>${r.to}</td><td><b>${r.vp}</b></td></tr>`).join("")}
-    </table>
-  </section>`;
-}
-
-function printScoreSheets(round) {
-  const pages = [];
-  for (let i = 0; i < round.matches.length; i += 3) {
-    pages.push(`<div class="sheet-page">
-      ${round.matches.slice(i, i + 3).map(m => scoreSheet(round, m)).join("")}</div>`);
-  }
-  printOnly(pages.join(""), "landscape");
+  openPdf(Stampe.report(jspdf.jsPDF, {
+    title: "Tavoli",
+    subtitle: printSubtitle(),
+    blocks: state.rounds.map(r => ({
+      heading: `Turno ${r.round_no}`,
+      columns: [
+        { title: "Tavolo", share: 0.16 }, { title: "Giocatori", share: 0.35 },
+        { title: "Avversari", share: 0.35 }, { title: "VP", share: 0.14, align: "right" }
+      ],
+      rows: r.matches.map(m => [
+        `${m.table_no}${isLame(m) ? " zoppo" : ""}`,
+        sideNames(m.side_a_player_ids, m.side_a_label),
+        sideNames(m.side_b_player_ids, m.side_b_label),
+        isPlayed(m) ? `${scoreOf(m, "A").victory_points}-${scoreOf(m, "B").victory_points}` : ""
+      ])
+    }))
+  }), "tavoli.pdf");
 }
 
 /* ---------- Utenti ---------- */
