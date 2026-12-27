@@ -7,6 +7,7 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>Burraco: gestione tornei</title>
   <link rel="stylesheet" href="styles.css">
+  <style id="print-page"></style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -136,6 +137,11 @@
         <div id="t-couple-list" class="couple-list"></div>
       </fieldset>
 
+      <fieldset>
+        <legend>Montepremi (facoltativo)</legend>
+        <div id="t-prize"></div>
+      </fieldset>
+
       <p id="t-summary" class="summary" role="status"></p>
       <div class="dialog-actions">
         <button type="button" class="secondary" data-close="tournament-dialog">Annulla</button>
@@ -156,6 +162,21 @@
       <div class="dialog-actions">
         <button type="button" class="secondary" data-close="player-dialog">Annulla</button>
         <button class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MONTEPREMI DI UN TORNEO GIÀ CREATO -->
+  <dialog id="prize-dialog" class="wide" aria-labelledby="prize-dialog-title">
+    <form id="prize-form" method="dialog">
+      <div class="dialog-head">
+        <h2 id="prize-dialog-title">Montepremi</h2>
+        <button type="button" class="icon-button" data-close="prize-dialog" aria-label="Chiudi">×</button>
+      </div>
+      <div id="e-prize"></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close="prize-dialog">Annulla</button>
+        <button class="primary" type="submit">Salva montepremi</button>
       </div>
     </form>
   </dialog>

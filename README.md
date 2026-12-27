@@ -8,6 +8,8 @@ Sito statico pubblicato con GitHub Pages e collegato a Supabase.
 - **Tornei**: si scelgono i partecipanti (numero pari, almeno 4), le mani per turno (3 o 4) e i turni. I tavoli si sorteggiano subito per tutti i turni.
 - **Coppie variabili o fisse**: con le fisse si indica chi gioca con chi, oppure si sorteggiano le coppie.
 - **Tavolo zoppo**: se i giocatori non sono multipli di 4, due di loro giocano uno contro uno.
+- **Montepremi**: quota a giocatore, meno affitto, catering e pulizia, diviso fra 3, 4 o 5 vincitori con percentuali modificabili. Con le coppie fisse il premio va alla coppia. Chi è a pari merito divide i premi delle posizioni che occupa.
+- **Stampe**: classifica e tavoli si stampano separati, in tabelle semplici.
 - **Segnapunti**: da ogni turno si stampano i fogli, tre per pagina A4 orizzontale, con turno, tavolo, mani e nomi già compilati.
 - **Risultati**: si inseriscono i punti delle due parti, i victory points si calcolano da soli.
 - **Classifica**: i victory points vanno a ogni singolo giocatore. A parità contano i punti totali.
@@ -28,6 +30,7 @@ Rispetto ai tornei passati evita per quanto possibile gli stessi compagni (o le 
 ## Configurazione di Supabase
 
 1. In **SQL Editor** incolla ed esegui [`supabase/schema.sql`](supabase/schema.sql). Si può rieseguire: non cancella dati, ma sostituisce le policy di accesso delle tabelle del gestionale.
+   Se il database esiste già da prima del montepremi, basta [`supabase/montepremi.sql`](supabase/montepremi.sql).
 2. In **Authentication > Users** crea il tuo utente con email e password.
 3. In **SQL Editor** rendilo amministratore:
    ```sql

@@ -54,5 +54,55 @@
     return list;
   }
 
-  return { victoryPoints, victoryRows, ranking };
+  /** Percentuali proposte per numero di vincitori: si possono cambiare in ogni torneo. */
+  const DEFAULT_SHARES = { 3: [50, 30, 20], 4: [40, 30, 20, 10], 5: [35, 25, 20, 12, 8] };
+
+  const cents = euro => Math.round((Number(euro) || 0) * 100);
+
+  /** Divide un importo in centesimi secondo i pesi, senza perdere né creare centesimi. */
+  function split(total, weights) {
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const parts = weights.map(w => Math.floor((total * w) / sum));
+    let left = total - parts.reduce((a, b) => a + b, 0);
+    for (let i = 0; left > 0; i = (i + 1) % parts.length, left--) parts[i] += 1;
+    return parts;
+  }
+
+  /** Conti del montepremi, in centesimi. `prize`: { fee, rent, catering, cleaning, shares }. */
+  function prizePool(prize, playerCount) {
+    const income = cents(prize.fee) * playerCount;
+    const expenses = cents(prize.rent) + cents(prize.catering) + cents(prize.cleaning);
+    const pool = Math.max(0, income - expenses);
+    return { income, expenses, pool, missing: Math.max(0, expenses - income), prizes: split(pool, prize.shares) };
+  }
+
+  /**
+   * Righe premiate: { position, ids, amount } con l'importo in centesimi per tutta la riga.
+   * Con le coppie fisse (`order` in ordine di coppia) vince la coppia; altrimenti il singolo.
+   * Chi è a pari merito divide in parti uguali i premi delle posizioni che occupa.
+   */
+  function awards({ rows, prizes, fixed = false, order = [] }) {
+    let units = rows.map(r => ({ ids: [r.id], vp: r.vp, mp: r.mp }));
+    if (fixed) {
+      const byId = new Map(rows.map(r => [r.id, r]));
+      units = [];
+      for (let i = 0; i < order.length; i += 2) {
+        const [a, b] = [byId.get(order[i]), byId.get(order[i + 1])];
+        units.push({ ids: [a.id, b.id], vp: a.vp + b.vp, mp: a.mp + b.mp });
+      }
+      units.sort((x, y) => y.vp - x.vp || y.mp - x.mp);
+    }
+    const out = [];
+    for (let i = 0; i < units.length && i < prizes.length;) {
+      let end = i;
+      while (end < units.length && units[end].vp === units[i].vp && units[end].mp === units[i].mp) end++;
+      const total = prizes.slice(i, end).reduce((a, b) => a + b, 0);
+      const parts = split(total, Array(end - i).fill(1));
+      parts.forEach((amount, k) => out.push({ position: i + 1, ids: units[i + k].ids, amount }));
+      i = end;
+    }
+    return out;
+  }
+
+  return { victoryPoints, victoryRows, ranking, DEFAULT_SHARES, prizePool, awards };
 });

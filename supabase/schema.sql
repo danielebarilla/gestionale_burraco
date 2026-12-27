@@ -31,6 +31,8 @@ create table if not exists public.tournaments (
 -- Coppie fisse, e ordine sorteggiato dei partecipanti (con le coppie fisse: 1-2, 3-4, ...).
 alter table public.tournaments add column if not exists fixed_pairs boolean not null default false;
 alter table public.tournaments add column if not exists draw_order uuid[];
+-- Montepremi: { fee, rent, catering, cleaning, shares: [percentuali] }, importi in euro. Null = nessuno.
+alter table public.tournaments add column if not exists prize jsonb;
 
 create table if not exists public.rounds (
   id uuid primary key default gen_random_uuid(),
