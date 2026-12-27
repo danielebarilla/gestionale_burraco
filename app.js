@@ -612,6 +612,7 @@ function renderTournamentDetail() {
       </div>
       <div class="head-actions no-print">
         ${isAdmin() ? `<button id="new-round" class="primary">Aggiungi un turno</button>` : ""}
+        ${state.rounds.length ? `<button id="print-sheets" class="on-felt-btn">Stampa segnapunti</button>` : ""}
         <button id="print-ranking" class="on-felt-btn">Stampa classifica</button>
         <button id="print-tables" class="on-felt-btn">Stampa tavoli</button>
         ${isAdmin() ? `<button id="delete-tournament" class="on-felt-btn">Elimina torneo</button>` : ""}
@@ -626,6 +627,7 @@ function renderTournamentDetail() {
     </div>`;
 
   $("back-tournaments").onclick = closeTournament;
+  if ($("print-sheets")) $("print-sheets").onclick = printScoreSheets;
   $("print-ranking").onclick = printRanking;
   $("print-tables").onclick = printTables;
   if ($("edit-prize")) $("edit-prize").onclick = openPrizeDialog;
@@ -635,9 +637,6 @@ function renderTournamentDetail() {
   }
   document.querySelectorAll("[data-score-match]").forEach(b => {
     b.onclick = () => openScoreDialog(b.dataset.scoreMatch);
-  });
-  document.querySelectorAll("[data-print-round]").forEach(b => {
-    b.onclick = () => printScoreSheets(state.rounds.find(r => r.id === b.dataset.printRound));
   });
 }
 
@@ -665,7 +664,6 @@ function renderRound(r) {
     <div class="round-head">
       <h2>Turno ${r.round_no}</h2>
       <span>${done === r.matches.length ? "Concluso" : `${done} di ${plural(r.matches.length, "tavolo concluso", "tavoli conclusi")}`}</span>
-      <button class="on-felt-btn no-print" data-print-round="${r.id}">Stampa segnapunti</button>
     </div>
     <div class="match-grid">${r.matches.map(renderMatch).join("")}</div>
   </section>`;
@@ -799,18 +797,22 @@ function openPdf(doc, filename) {
 const sideNames = (ids, label) => (ids?.length ? ids.map(playerName) : [label]);
 const printSubtitle = () => `${state.currentTournament.name}, ${formatDate(state.currentTournament.event_date)}`;
 
-function printScoreSheets(round) {
+function printScoreSheets() {
   const { hands, name } = state.currentTournament;
+  const tables = new Map();
+  for (const r of state.rounds) {
+    for (const m of r.matches) {
+      if (!tables.has(m.table_no)) tables.set(m.table_no, { no: m.table_no, rounds: [] });
+      tables.get(m.table_no).rounds.push({
+        round: r.round_no,
+        a: sideNames(m.side_a_player_ids, m.side_a_label),
+        b: sideNames(m.side_b_player_ids, m.side_b_label)
+      });
+    }
+  }
   openPdf(Stampe.scoreSheets(jspdf.jsPDF, {
-    title: `Segnapunti ${name}, turno ${round.round_no}`,
-    hands,
-    round: round.round_no,
-    tables: round.matches.map(m => ({
-      no: m.table_no,
-      a: sideNames(m.side_a_player_ids, m.side_a_label),
-      b: sideNames(m.side_b_player_ids, m.side_b_label)
-    }))
-  }), `segnapunti-turno-${round.round_no}.pdf`);
+    title: `Segnapunti ${name}`, hands, tables: [...tables.values()].sort((x, y) => x.no - y.no)
+  }), "segnapunti.pdf");
 }
 
 function printRanking() {

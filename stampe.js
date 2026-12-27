@@ -128,16 +128,22 @@
     [v[0], v[2], v[3]].forEach(c => line(doc, c, vpTop, c, y, light));
   }
 
-  /** Segnapunti di un turno, tre per foglio A4 orizzontale. `tables`: { no, a: [nomi], b: [nomi] }. */
-  function scoreSheets(JsPDF, { title, hands, round, tables }) {
+  /**
+   * Segnapunti di tutto il torneo, un foglio A4 orizzontale per tavolo con i turni affiancati.
+   * Dopo tre turni il tavolo continua su un altro foglio; due tavoli non stanno mai sullo stesso.
+   * `tables`: { no, rounds: [{ round, a: [nomi], b: [nomi] }] }.
+   */
+  function scoreSheets(JsPDF, { title, hands, tables }) {
     const doc = new JsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
     doc.setProperties({ title });
     const margin = 9;
     const gap = 11;
     const w = (297 - margin * 2 - gap * 2) / 3;
-    tables.forEach((table, i) => {
-      if (i && i % 3 === 0) doc.addPage("a4", "landscape");
-      scoreSheet(doc, margin + (i % 3) * (w + gap), 9, w, { hands, round, table });
+    tables.forEach(({ no, rounds }, t) => {
+      rounds.forEach(({ round, a, b }, i) => {
+        if (i % 3 === 0 && (t || i)) doc.addPage("a4", "landscape");
+        scoreSheet(doc, margin + (i % 3) * (w + gap), 9, w, { hands, round, table: { no, a, b } });
+      });
     });
     return doc;
   }
