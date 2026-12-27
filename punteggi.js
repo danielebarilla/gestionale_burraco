@@ -171,21 +171,53 @@
   }
 
   /**
+   * Totali delle coppie fisse. Se un componente è stato sostituito, i punti fatti prima restano
+   * validi per la coppia: a ogni turno, dall'ultimo al primo, si riconosce la coppia da chi c'era
+   * nel turno seguente. `order`: componenti attuali; `rounds`: tavoli di ciascun turno.
+   */
+  function pairTotals(order, rounds) {
+    const pairs = [];
+    for (let i = 0; i < order.length; i += 2) {
+      const ids = [order[i], order[i + 1]];
+      pairs.push({ ids, known: ids, vp: 0, mp: 0 });
+    }
+    for (const matches of [...rounds].reverse()) {
+      let sides = matches.flatMap(m => {
+        const [a, b] = ["A", "B"].map(k => (m.match_scores || []).find(s => s.side_key === k));
+        const total = (key, x, y) => (a && b ? a[key] * x + b[key] * y : 0);
+        const side = (ids, x, y) => ({ ids, vp: total("victory_points", x, y), mp: total("match_points", x, y) });
+        // Al tavolo zoppo i due compagni giocano uno contro l'altro.
+        return m.side_a_player_ids.length === 1
+          ? [side([...m.side_a_player_ids, ...m.side_b_player_ids], 1, 1)]
+          : [side(m.side_a_player_ids, 2, 0), side(m.side_b_player_ids, 0, 2)];
+      });
+      let free = [...pairs];
+      const candidates = side => free.filter(p => p.known.some(id => side.ids.includes(id)));
+      while (sides.length) {
+        // Prima chi si riconosce senza dubbi; una coppia tutta nuova si trova per esclusione.
+        const side = sides.find(s => candidates(s).length === 1) || sides.find(s => candidates(s).length)
+          || (sides.length === 1 ? sides[0] : null);
+        if (!side) break;
+        const pair = candidates(side)[0] || free[0];
+        pair.known = side.ids;
+        pair.vp += side.vp;
+        pair.mp += side.mp;
+        sides = sides.filter(s => s !== side);
+        free = free.filter(p => p !== pair);
+      }
+    }
+    return pairs.map(({ ids, vp, mp }) => ({ ids, vp, mp }));
+  }
+
+  /**
    * Righe premiate: { position, ids, amount } con l'importo in centesimi per tutta la riga.
    * Con le coppie fisse (`order` in ordine di coppia) vince la coppia; altrimenti il singolo.
    * Chi è a pari merito divide in parti uguali i premi delle posizioni che occupa.
    */
-  function awards({ rows, prizes, fixed = false, order = [] }) {
-    let units = rows.map(r => ({ ids: [r.id], vp: r.vp, mp: r.mp }));
-    if (fixed) {
-      const byId = new Map(rows.map(r => [r.id, r]));
-      units = [];
-      for (let i = 0; i < order.length; i += 2) {
-        const [a, b] = [byId.get(order[i]), byId.get(order[i + 1])];
-        units.push({ ids: [a.id, b.id], vp: a.vp + b.vp, mp: a.mp + b.mp });
-      }
-      units.sort((x, y) => y.vp - x.vp || y.mp - x.mp);
-    }
+  function awards({ rows, prizes, pairs = null }) {
+    const units = pairs
+      ? [...pairs].sort((x, y) => y.vp - x.vp || y.mp - x.mp)
+      : rows.map(r => ({ ids: [r.id], vp: r.vp, mp: r.mp }));
     const out = [];
     for (let i = 0; i < units.length && i < prizes.length;) {
       let end = i;
@@ -198,5 +230,5 @@
     return out;
   }
 
-  return { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, awards };
+  return { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, pairTotals, awards };
 });

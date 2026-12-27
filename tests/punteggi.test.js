@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, awards } = require("../punteggi.js");
+const { victoryPoints, victoryRows, ranking, normalizePrize, prizePool, pairTotals, awards } = require("../punteggi.js");
 
 test("soglie dei victory points", () => {
   assert.deepEqual(victoryPoints(3, 0), [10, 10]);
@@ -100,7 +100,33 @@ test("premi: il pari merito divide i premi delle posizioni occupate", () => {
 });
 
 test("premi con coppie fisse: vince la coppia", () => {
-  const rows = [["a", 12], ["b", 12], ["c", 15], ["d", 5], ["e", 8], ["f", 8]].map(([id, vp]) => ({ id, vp, mp: 0 }));
-  const list = awards({ rows, prizes: [500, 300, 200], fixed: true, order: ["a", "b", "c", "d", "e", "f"] });
+  const pairs = [{ ids: ["c", "d"], vp: 20, mp: 0 }, { ids: ["a", "b"], vp: 24, mp: 0 }, { ids: ["e", "f"], vp: 16, mp: 0 }];
+  const list = awards({ rows: [], prizes: [500, 300, 200], pairs });
   assert.deepEqual(list.map(x => [x.ids.join(""), x.amount]), [["ab", 500], ["cd", 300], ["ef", 200]]);
+});
+
+const played = (a, b, vpA, vpB) => ({
+  side_a_player_ids: a, side_b_player_ids: b,
+  match_scores: vpA == null ? [] : [
+    { side_key: "A", victory_points: vpA, match_points: vpA * 10 },
+    { side_key: "B", victory_points: vpB, match_points: vpB * 10 }
+  ]
+});
+const totals = (order, rounds) => pairTotals(order, rounds).map(p => [p.ids.join(""), p.vp]);
+
+test("coppie fisse: i punti fatti prima di una sostituzione restano validi per la coppia", () => {
+  const first = [played(["b", "a"], ["c", "d"], 15, 5)];
+  assert.deepEqual(totals(["a", "x", "c", "d"], [first, [played(["c", "d"], ["a", "x"], 8, 12)]]), [["ax", 54], ["cd", 26]]);
+  // Sostituito anche il secondo componente, uno alla volta o insieme.
+  assert.deepEqual(totals(["y", "x", "c", "d"],
+    [first, [played(["a", "x"], ["c", "d"], 12, 8)], [played(["x", "y"], ["d", "c"])]]), [["yx", 54], ["cd", 26]]);
+  assert.deepEqual(totals(["y", "x", "c", "d"], [first, [played(["x", "y"], ["d", "c"], 10, 10)]]), [["yx", 50], ["cd", 30]]);
+});
+
+test("coppie fisse: chi rientra in un'altra coppia non ne sposta i punti", () => {
+  const rounds = [
+    [played(["a", "b"], ["c", "d"], 20, 0), played(["e"], ["f"], 11, 9)],
+    [played(["a", "x"], ["e", "b"], 12, 8), played(["c"], ["d"], 10, 10)]
+  ];
+  assert.deepEqual(totals(["a", "x", "c", "d", "e", "b"], rounds), [["ax", 64], ["cd", 20], ["eb", 36]]);
 });

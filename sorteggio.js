@@ -189,17 +189,5 @@
     return improve(shuffle(players, rng), cost, rng, 2000).items;
   }
 
-  /**
-   * Mette `incoming` al posto di `outgoing` nei tavoli senza risultato. Quelli già giocati non
-   * cambiano: i punti restano a chi li ha fatti. Restituisce solo i tavoli modificati.
-   */
-  function substitute({ matches, outgoing, incoming }) {
-    const swap = ids => ids.map(id => (id === outgoing ? incoming : id));
-    return matches.filter(m => !m.played && [...m.a, ...m.b].includes(outgoing)).map(m => {
-      if ([...m.a, ...m.b].includes(incoming)) throw new Error("Questa persona gioca già a uno di quei tavoli.");
-      return { ...m, a: swap(m.a), b: swap(m.b) };
-    });
-  }
-
-  return { substitute, drawTournament, drawExtraRound, drawPairs, maxRounds, tally };
+  return { drawTournament, drawExtraRound, drawPairs, maxRounds, tally };
 });
