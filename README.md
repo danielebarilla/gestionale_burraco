@@ -9,7 +9,7 @@ Sito statico pubblicato con GitHub Pages e collegato a Supabase.
 - **Coppie variabili o fisse**: con le fisse si indica chi gioca con chi, oppure si sorteggiano le coppie.
 - **Tavolo zoppo**: se i giocatori non sono multipli di 4, due di loro giocano uno contro uno.
 - **Conferma e correzioni**: prima del sorteggio si ricontrollano dati e nomi. Dopo si possono correggere i nomi dei giocatori, il nome e la data del torneo e, finché non ci sono risultati, le mani.
-- **Timer del turno**: durata a scelta, Avvio, Pausa, Riprendi e Interrompi (che lo azzera). Negli ultimi 5 minuti lampeggia, alla fine suona. Funziona solo sul dispositivo su cui è stato avviato e, finché scorre, tiene acceso lo schermo.
+- **Timer del turno**: durata a scelta, Avvio, Pausa, Riprendi e Interrompi (che lo azzera). Negli ultimi 5 minuti lampeggia, alla fine suona per circa 20 secondi e continua a lampeggiare finché non si azzera. Funziona solo sul dispositivo su cui è stato avviato e, finché scorre, tiene acceso lo schermo.
 - **Regole**: riassunto del [Codice di gara FIBUR 2026](https://fibur.it/codice_di_gara.php), con la stessa tabella dei victory points usata dal gestionale.
 - **Montepremi**: quota giocatore meno spese, diviso fra 3, 4 o 5 vincitori con premi in euro a scelta. Le caselle vuote valgono l'importo suggerito in grigio (per 3 vincitori circa 45, 35 e 20% del montepremi, in multipli della quota o di un suo divisore, così si paga con i soldi incassati). Quello che avanza dai premi passa alle spese. Con le coppie fisse il premio va alla coppia. Chi è a pari merito divide i premi delle posizioni che occupa.
 - **Stampe**: classifica, tavoli e segnapunti si aprono come PDF separati, già orientati e pronti da stampare.

@@ -1122,7 +1122,7 @@ function tickTimer() {
   if (timer.status !== "running") return;
   if (Timer.remaining(timer, Date.now()) > 0) return paintTimer();
   setTimer(Timer.finish(timer));
-  ring(4);
+  ring(8); // circa 20 secondi
 }
 
 $("timer-minutes").addEventListener("input", () => {
