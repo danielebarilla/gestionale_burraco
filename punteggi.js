@@ -82,24 +82,92 @@
     return { fee: prize.fee, expenses: expenses / 100, amounts: split(pool, prize.shares).map(c => c / 100) };
   }
 
+  /** Tagli in cui si possono pagare i premi: la quota, poi i suoi divisori maggiori di 1 euro. */
+  function prizeUnits(fee) {
+    if (!fee || fee % 100) return fee ? [fee] : [100];
+    const units = [];
+    for (let unit = fee; unit > 100; unit -= 100) if (fee % unit === 0) units.push(unit);
+    return units.length ? units : [fee];
+  }
+
+  /**
+   * Divide `count` unità intere restando il più vicino possibile alle quote, con ogni premio
+   * maggiore del successivo di almeno `gap`. Restituisce null se le unità non bastano.
+   */
+  function shareUnits(count, shares, gap) {
+    const n = shares.length;
+    const parts = shares.map((_, i) => (n - i) * gap);
+    const spare = count - parts.reduce((a, b) => a + b, 0);
+    if (spare < 0) return null;
+    parts[0] += spare;
+    const total = shares.reduce((a, b) => a + b, 0);
+    const target = shares.map(s => (count * s) / total);
+    const valid = () => parts.every((p, i) => p >= (i + 1 < n ? parts[i + 1] + gap : gap));
+    // Sposta un'unità alla volta da un premio a un altro finché ci si avvicina alle quote.
+    for (let moved = true; moved;) {
+      moved = false;
+      for (let from = 0; from < n; from++) {
+        for (let to = 0; to < n; to++) {
+          const gain = parts[from] - target[from] - (parts[to] - target[to]);
+          if (from === to || gain <= 1 + 1e-9) continue;
+          parts[from] -= 1;
+          parts[to] += 1;
+          if (valid()) moved = true;
+          else {
+            parts[from] += 1;
+            parts[to] -= 1;
+          }
+        }
+      }
+    }
+    return parts;
+  }
+
+  /**
+   * Premi suggeriti, pagabili con le quote incassate: multipli della quota o di un suo divisore.
+   * Si sceglie il taglio che lascia meno resto e, a parità, il più grande.
+   */
+  function suggestPrizes(total, shares, fee) {
+    for (const gap of [1, 0]) {
+      const options = prizeUnits(fee)
+        .map(unit => ({ unit, rest: total % unit, parts: shareUnits(Math.floor(total / unit), shares, gap) }))
+        .filter(o => o.parts)
+        .sort((x, y) => x.rest - y.rest || y.unit - x.unit);
+      if (options.length) return options[0].parts.map(p => p * options[0].unit);
+    }
+    return shares.map(() => 0);
+  }
+
   /**
    * Conti del montepremi, in centesimi. `prize`: { fee, expenses, amounts }, importi in euro.
-   * Un premio null vale quanto suggerito: ciò che resta del montepremi, diviso secondo le quote suggerite.
-   * `left` è quanto avanza dopo i premi; negativo se superano il montepremi.
+   * Un premio null vale quanto suggerito: ciò che resta delle quote tolte le spese, diviso secondo le
+   * quote suggerite e arrotondato a importi pagabili con i soldi incassati.
+   * Ciò che avanza (`leftover`) passa alle spese: `pool` è quanto si distribuisce davvero.
+   * `over` è di quanto i premi scritti a mano superano i soldi disponibili.
    */
   function prizePool(prize, playerCount) {
     const income = cents(prize.fee) * playerCount;
-    const expenses = cents(prize.expenses);
-    const pool = Math.max(0, income - expenses);
+    const typedExpenses = cents(prize.expenses);
+    const available = Math.max(0, income - typedExpenses);
     const prizes = prize.amounts.map(a => (a == null ? null : cents(a)));
     const open = prizes.flatMap((p, i) => (p == null ? [i] : []));
     if (open.length) {
-      const rest = Math.max(0, pool - prizes.reduce((a, b) => a + (b || 0), 0));
+      const rest = Math.max(0, available - prizes.reduce((a, b) => a + (b || 0), 0));
       const shares = SUGGESTED_SHARES[prizes.length];
-      split(rest, open.map(i => shares[i])).forEach((amount, k) => { prizes[open[k]] = amount; });
+      suggestPrizes(rest, open.map(i => shares[i]), cents(prize.fee)).forEach((amount, k) => { prizes[open[k]] = amount; });
     }
-    const left = pool - prizes.reduce((a, b) => a + b, 0);
-    return { income, expenses, pool, missing: Math.max(0, expenses - income), prizes, left };
+    const assigned = prizes.reduce((a, b) => a + b, 0);
+    const leftover = Math.max(0, available - assigned);
+    return {
+      income,
+      typedExpenses,
+      leftover,
+      expenses: typedExpenses + leftover,
+      pool: available - leftover,
+      missing: Math.max(0, typedExpenses - income),
+      over: Math.max(0, assigned - available),
+      prizes
+    };
   }
 
   /**

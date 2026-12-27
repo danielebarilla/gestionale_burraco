@@ -419,6 +419,14 @@ onSubmit("tournament-form", async () => {
 
 /* ---------- Montepremi ---------- */
 
+/** I conti in parole, con ciò che avanza dai premi già passato alle spese. */
+function describePrize({ income, typedExpenses, leftover, expenses, pool, missing, over }) {
+  const spent = leftover ? `${euro(expenses)} (${euro(typedExpenses)} più ${euro(leftover)} avanzati)` : euro(expenses);
+  return `Quote ${euro(income)} meno spese ${spent}: `
+    + (missing ? `mancano ${euro(missing)} per coprire le spese.` : `montepremi ${euro(pool)}.`)
+    + (over ? ` I premi lo superano di ${euro(over)}.` : "");
+}
+
 /** Campi del montepremi, uguali nella creazione e nella modifica. `read()` dà null se sono vuoti. */
 function prizeFields(boxId, prize, playerCount) {
   const box = $(boxId);
@@ -455,7 +463,8 @@ function prizeFields(boxId, prize, playerCount) {
 
   function refresh() {
     const p = current();
-    const { income, expenses, pool, missing, prizes, left } = Punteggi.prizePool(p, playerCount());
+    const accounts = Punteggi.prizePool(p, playerCount());
+    const { income, pool, prizes } = accounts;
     amountInputs().forEach((input, i) => {
       input.placeholder = pool ? (prizes[i] / 100).toLocaleString("it-IT", { maximumFractionDigits: 2 }) : "";
     });
@@ -463,11 +472,8 @@ function prizeFields(boxId, prize, playerCount) {
     let text;
     if (!income && p.amounts.every(a => a == null)) text = "Senza quota il torneo non ha montepremi.";
     else {
-      text = `Quote ${euro(income)} meno spese ${euro(expenses)}: `
-        + (missing ? `mancano ${euro(missing)} per coprire le spese.` : `montepremi ${euro(pool)}.`);
-      if (left > 0) text += ` Restano ${euro(left)} da assegnare.`;
-      else if (left < 0) text += ` I premi superano il montepremi di ${euro(-left)}.`;
-      else if (pool && p.amounts.includes(null)) text += " Le caselle vuote valgono l’importo suggerito in grigio.";
+      text = describePrize(accounts);
+      if (pool && p.amounts.includes(null)) text += " Le caselle vuote valgono l’importo suggerito in grigio.";
     }
     find("[data-prize-summary]").textContent = text;
   }
@@ -541,13 +547,10 @@ function renderPrize() {
     ? `<button id="edit-prize" class="secondary small">${t.prize ? "Modifica montepremi" : "Aggiungi montepremi"}</button>` : "";
   if (!t.prize) return `<section class="sheet"><h2>Montepremi</h2>${edit}</section>`;
 
-  const { income, expenses, pool, missing, left, final, list } = currentAwards();
+  const { final, list, ...accounts } = currentAwards();
   return `<section class="sheet">
-    <h2>Montepremi ${euro(pool)}</h2>
-    ${isAdmin() ? `<p class="muted">Quote ${euro(income)}, spese ${euro(expenses)}.${missing
-      ? ` Mancano ${euro(missing)} per coprire le spese.` : ""}${left > 0
-      ? ` Restano ${euro(left)} da assegnare.` : ""}${left < 0
-      ? ` I premi superano il montepremi di ${euro(-left)}.` : ""}</p>` : ""}
+    <h2>Montepremi ${euro(accounts.pool)}</h2>
+    ${isAdmin() ? `<p class="muted">${describePrize(accounts)}</p>` : ""}
     <table class="ranking awards"><tbody>${awardRows(list)}</tbody></table>
     ${final ? "" : `<p class="muted small">Premi provvisori fino all’ultimo risultato.</p>`}
     ${edit}

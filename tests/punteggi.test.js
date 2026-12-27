@@ -33,34 +33,61 @@ test("classifica: punti interi a ogni giocatore, tavolo zoppo compreso", () => {
 
 const sum = list => list.reduce((a, b) => a + b, 0);
 
-test("montepremi: senza importi si usa il suggerimento, senza perdere centesimi", () => {
-  const p = prizePool({ fee: 15, expenses: 50, amounts: [null, null, null] }, 10);
-  assert.deepEqual([p.income, p.expenses, p.pool, p.missing, p.left], [15000, 5000, 10000, 0, 0]);
+const suggest = (fee, players, expenses = 0, winners = 3) =>
+  prizePool({ fee, expenses, amounts: Array(winners).fill(null) }, players);
+
+test("montepremi: il suggerimento è in multipli della quota", () => {
+  const p = suggest(5, 20);
+  assert.deepEqual([p.income, p.expenses, p.pool, p.missing, p.leftover], [10000, 0, 10000, 0, 0]);
   assert.deepEqual(p.prizes, [4500, 3500, 2000]);
-  for (const n of [3, 4, 5]) {
-    const { prizes, pool, left } = prizePool({ fee: 7.77, expenses: 3.1, amounts: Array(n).fill(null) }, 6);
-    assert.equal(sum(prizes), pool);
-    assert.equal(left, 0);
-    assert.ok(prizes.every((x, i) => !i || x <= prizes[i - 1]));
+  assert.deepEqual(suggest(5, 16).prizes, [3500, 3000, 1500]);
+  assert.deepEqual(suggest(6, 10).prizes, [3000, 1800, 1200]);
+});
+
+test("montepremi: se la quota non basta si usa un suo divisore, poi il resto va alle spese", () => {
+  const thirds = suggest(6, 12, 9);
+  assert.equal(thirds.leftover, 0);
+  assert.ok(thirds.prizes.every(x => x % 300 === 0));
+  const halves = suggest(6, 12, 8);
+  assert.equal(halves.leftover, 0);
+  assert.ok(halves.prizes.every(x => x % 200 === 0));
+  const five = suggest(5, 12, 8);
+  assert.ok(five.prizes.every(x => x % 500 === 0));
+  assert.deepEqual([five.leftover, five.typedExpenses, five.expenses, five.pool], [200, 800, 1000, 5000]);
+});
+
+test("montepremi: suggerimenti sempre pagabili, decrescenti e mai oltre il totale", () => {
+  for (const fee of [1, 2, 5, 6, 7, 7.5, 10, 12, 15, 20, 25]) {
+    for (let players = 4; players <= 60; players += 2) {
+      for (const expenses of [0, 13, 40]) {
+        for (const winners of [3, 4, 5]) {
+          const { prizes, pool, leftover: left, income, expenses: spent, missing } = suggest(fee, players, expenses, winners);
+          assert.equal(sum(prizes), pool);
+          assert.equal(pool + spent, income + missing);
+          assert.ok(left >= 0 && left < fee * 100, `${fee} ${players} ${expenses} ${winners}: ${prizes} resto ${left}`);
+          assert.ok(prizes.every((x, i) => !i || x <= prizes[i - 1]));
+          if (pool >= fee * 100 * 15) assert.ok(prizes.every((x, i) => !i || x < prizes[i - 1]));
+        }
+      }
+    }
   }
 });
 
 test("montepremi: gli importi scelti restano, il resto va alle caselle vuote", () => {
-  const p = prizePool({ fee: 10, expenses: 0, amounts: [45, null, null] }, 10);
-  assert.deepEqual(p.prizes, [4500, 3500, 2000]);
-  const q = prizePool({ fee: 10, expenses: 0, amounts: [67, null, 0] }, 10);
-  assert.deepEqual([q.prizes, q.left], [[6700, 3300, 0], 0]);
-  assert.deepEqual(prizePool({ fee: 10, expenses: 0, amounts: [50, null, null, null] }, 10).prizes, [5000, 2500, 1667, 833]);
-  assert.equal(prizePool({ fee: 10, expenses: 0, amounts: [50, 20, 10] }, 10).left, 2000);
-  assert.equal(prizePool({ fee: 10, expenses: 0, amounts: [80, 40, null] }, 10).left, -2000);
-  const loss = prizePool({ fee: 5, expenses: 100, amounts: [null, null, null] }, 4);
+  const make = amounts => prizePool({ fee: 10, expenses: 0, amounts }, 10);
+  assert.deepEqual(make([50, null, null]).prizes, [5000, 3000, 2000]);
+  assert.deepEqual([make([67, null, 0]).prizes, make([67, null, 0]).leftover], [[6700, 3200, 0], 100]);
+  const less = make([50, 20, 10]);
+  assert.deepEqual([less.pool, less.expenses, less.over], [8000, 2000, 0]);
+  assert.deepEqual([make([80, 40, null]).over, make([80, 40, null]).leftover], [2000, 0]);
+  const loss = suggest(5, 4, 100);
   assert.deepEqual([loss.pool, loss.missing, loss.prizes], [0, 8000, [0, 0, 0]]);
 });
 
 test("montepremi salvati con la prima versione: stessi premi", () => {
   const old = normalizePrize({ fee: 15, rent: 30, catering: 20.5, cleaning: 10, shares: [50, 30, 20] }, 10);
   assert.deepEqual(old, { fee: 15, expenses: 60.5, amounts: [44.75, 26.85, 17.9] });
-  assert.equal(prizePool(old, 10).left, 0);
+  assert.equal(prizePool(old, 10).leftover, 0);
   assert.equal(normalizePrize(null, 10), null);
 });
 
