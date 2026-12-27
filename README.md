@@ -1,66 +1,55 @@
-# Burraco — Gestione tornei (versione iniziale)
+# Burraco: gestione tornei
 
-Web app statica pubblicabile su GitHub Pages e collegata a Supabase.
+Sito statico pubblicato con GitHub Pages e collegato a Supabase.
 
-## Cosa include questa prima versione
-- Accesso email/password tramite Supabase Auth.
-- Ruolo amministratore unico e utenti consultazione.
-- Approvazione/sospensione account dall'area amministratore.
-- Anagrafica giocatori.
-- Creazione tornei a coppie (2 contro 2) o individuali (1 contro 1).
-- Scelta di 3 o 4 smazzate.
-- Generazione di tavoli con segnalazione dei partecipanti in riposo.
-- Inserimento MP finali e conversione automatica in VP.
-- Classifica aggregata e stampa della pagina torneo.
+## Cosa fa
 
-## 1. Creare il progetto Supabase
-1. Crea un progetto su https://supabase.com/.
-2. Apri **SQL Editor** e incolla/esegui `supabase/schema.sql`.
-3. In **Authentication > Providers > Email**, abilita Email.
-4. In **Authentication > URL Configuration**, inserisci l'URL GitHub Pages del sito come Site URL e Redirect URL.
-5. In **Authentication > Users**, crea il primo utente amministratore con email e password.
-6. In SQL Editor esegui, sostituendo l'UUID:
+- **Giocatori**: anagrafica con nome e cognome, riutilizzabile a ogni torneo.
+- **Tornei**: si scelgono i partecipanti (numero pari, almeno 4), le mani per turno (3 o 4) e i turni. I tavoli si sorteggiano subito per tutti i turni.
+- **Coppie variabili o fisse**: con le fisse si indica chi gioca con chi, oppure si sorteggiano le coppie.
+- **Tavolo zoppo**: se i giocatori non sono multipli di 4, due di loro giocano uno contro uno.
+- **Segnapunti**: da ogni turno si stampano i fogli, tre per pagina A4 orizzontale, con turno, tavolo, mani e nomi già compilati.
+- **Risultati**: si inseriscono i punti delle due parti, i victory points si calcolano da soli.
+- **Classifica**: i victory points vanno a ogni singolo giocatore. A parità contano i punti totali.
+- **Accesso con password**: gli account abilitati consultano, solo gli amministratori modificano.
+
+## Come funziona il sorteggio
+
+L'ordine è casuale, poi ogni turno abbina i giocatori in modo che:
+
+| | Coppie variabili | Coppie fisse |
+|---|---|---|
+| Nello stesso torneo | mai due volte lo stesso compagno | mai due volte la stessa sfida fra coppie |
+| Turni senza ripetizioni | giocatori − 1 | coppie − 1 (tutte le coppie, se sono dispari) |
+| Tavolo zoppo | a rotazione, prima chi ci è stato meno | la coppia che resta fuori gioca al suo interno, a rotazione |
+
+Rispetto ai tornei passati evita per quanto possibile gli stessi compagni (o le stesse sfide). Con le coppie variabili riduce anche gli avversari ripetuti, che con pochi giocatori non si possono eliminare del tutto.
+
+## Configurazione di Supabase
+
+1. In **SQL Editor** incolla ed esegui [`supabase/schema.sql`](supabase/schema.sql). Si può rieseguire: non cancella dati, ma sostituisce le policy di accesso delle tabelle del gestionale.
+2. In **Authentication > Users** crea il tuo utente con email e password.
+3. In **SQL Editor** rendilo amministratore:
    ```sql
-   update public.profiles
-   set role = 'admin', approved = true
-   where id = 'UUID-DEL-PRIMO-UTENTE';
+   update public.profiles set role = 'admin', approved = true where email = 'LA-TUA-EMAIL';
    ```
-7. Copia Project URL e anon/publishable key da **Project Settings > API**.
+4. In `config.js` servono l'URL del progetto (`https://….supabase.co`, non l'indirizzo del sito) e la chiave publishable. Mai la chiave `service_role`.
 
-## 2. Configurare il frontend
-Apri `config.js` e sostituisci:
-- `https://TUO-PROGETTO.supabase.co`
-- `INSERISCI_LA_CHIAVE_ANON`
+Gli altri account si creano allo stesso modo da **Authentication > Users** e si abilitano dalla scheda **Utenti** del sito.
 
-Non inserire mai la chiave `service_role` nel sito.
+## Victory points
 
-## 3. Pubblicare su GitHub Pages
-1. Crea un repository GitHub (es. `gestionale-burraco`).
-2. Carica tutti i file mantenendo la cartella `supabase`.
-3. In **Settings > Pages**, scegli la pubblicazione dal branch `main`, root `/`.
-4. Attendi la pubblicazione e aggiungi l'URL del sito a Supabase Auth URL Configuration.
+- 3 mani: 0–50 = 10-10, 55–150 = 11-9, … oltre 1500 = 20-0.
+- 4 mani: 0–100 = 10-10, 105–300 = 11-9, … oltre 2000 = 20-0.
 
-## 4. Abilitare gli utenti
-Gli utenti possono registrarsi dalla schermata di login? In questa versione gli account vanno creati dall'amministratore in Supabase **Authentication > Users > Add user**. Il profilo viene creato automaticamente e nasce non approvato. L'amministratore può poi abilitarlo/sospenderlo dalla scheda **Utenti**.
+Le soglie sono in `punteggi.js`. Fonti: [Codice di Gara Unico, art. 17](https://www.federazionegiocoburraco.it/Files/Documenti/c-CodiceDiGara-Gennaio2018.pdf?v=3) e [Codice di Gara FIBur 2018](https://www.burraconetwork.com/file/fibur/upload_documenti/SnVefFErck87PTNcUSxHW3JSLWcI.pdf).
 
-> Nota: per un flusso di registrazione autonoma con approvazione, va aggiunto un modulo di registrazione. La gestione degli account già creati è presente nell'interfaccia.
+## Prove
 
-## Regole VP incluse
-Le tabelle implementate sono quelle del Codice di Gara Unico:
-- 3 smazzate: 0–50 = 10-10; 55–150 = 11-9; ...; 1505+ = 20-0.
-- 4 smazzate: 0–100 = 10-10; 105–300 = 11-9; ...; 2005+ = 20-0.
-- Per 1 contro 1 viene riutilizzata la stessa tabella delle coppie, secondo l'indicazione concordata.
+```
+node --test tests/*.test.js
+```
 
-Fonti regolamentari:
-- Codice di Gara Unico, art. 17: https://www.federazionegiocoburraco.it/Files/Documenti/c-CodiceDiGara-Gennaio2018.pdf?v=3
-- Codice di Gara FIBur, edizione marzo 2018: https://www.burraconetwork.com/file/fibur/upload_documenti/SnVefFErck87PTNcUSxHW3JSLWcI.pdf
+## Caratteri
 
-## Limiti da completare nella prossima iterazione
-- Algoritmo di rotazione/abbinamento dei turni: attualmente casuale, non ancora un sistema Mitchell/Danese né garantisce l'assenza di ripetizioni.
-- Gestione dettagliata del numero dispari/non multiplo di 4 e dei riposi: al momento i partecipanti eccedenti il multiplo del formato vengono messi in riposo.
-- Cartellini di tavolo in formato stampa dedicato.
-- Gestione correzioni, penalità, abbandoni e punteggi arbitrali.
-- Il risultato inserito è il totale MP della partita per ciascun lato; non è ancora un dettaglio per singola smazzata.
-- La classifica è una prima aggregazione VP/MP e dovrà essere confermata rispetto al formato di torneo scelto.
-
-Questa è una base funzionante da collaudare, non ancora una versione definitiva per tornei ufficiali.
+Rokkitt e Alegreya Sans, licenza SIL Open Font License 1.1, inclusi in `fonts/`.

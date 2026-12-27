@@ -1,71 +1,160 @@
-
-/* Burraco — modalità sviluppo senza autenticazione */
+/* Burraco: gestione tornei */
 const SUPABASE_URL = window.BURRACO_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = window.BURRACO_SUPABASE_ANON_KEY || "";
 const hasSupabase = !!(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
 const sb = hasSupabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
 const state = {
+  user: null,
+  profile: null,
   players: [],
   tournaments: [],
   currentTournament: null,
+  rounds: [],
   editingPlayer: null,
-  currentMatch: null
+  currentMatch: null,
+  draft: { picked: [], history: [] }
 };
 
-const $ = id => document.getElementById(id);
+const SUITS = ["picche", "cuori", "fiori", "quadri"];
+const DRAW_ORDER_MISSING = "Questo torneo è stato creato con la versione precedente: non si possono aggiungere turni.";
 
+const $ = id => document.getElementById(id);
+const isAdmin = () => state.profile?.role === "admin" && state.profile?.approved === true;
+const show = id => $(id).classList.remove("hidden");
+const hide = id => $(id).classList.add("hidden");
+const playerName = id => state.players.find(p => p.id === id)?.name || "Giocatore eliminato";
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+let toastTimer;
 function toast(msg) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), 2600);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 4000);
 }
 
 function escapeHtml(s = "") {
   return String(s).replace(/[&<>"']/g, c => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   }[c]));
 }
 
-function show(id) {
-  $(id).classList.remove("hidden");
+function formatDate(iso) {
+  if (!iso) return "Data da definire";
+  return new Date(`${iso}T12:00:00`).toLocaleDateString("it-IT", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric"
+  });
 }
 
-function hide(id) {
-  $(id).classList.add("hidden");
+/* ---------- Carte ---------- */
+
+const suitSvg = suit =>
+  `<svg class="suit ${suit === "cuori" || suit === "quadri" ? "red" : ""}" aria-hidden="true"><use href="#${suit}"/></svg>`;
+
+/** Indice d'angolo di una carta: numero e seme, ripetuto capovolto in basso. */
+function corners(rank, suit) {
+  const index = suit
+    ? `<b>${escapeHtml(rank)}</b>${suitSvg(suit)}`
+    : `<b class="jolly">${escapeHtml(rank)}</b>`;
+  const red = suit === "cuori" || suit === "quadri" ? "red" : "";
+  return `<span class="corner ${red}" aria-hidden="true">${index}</span>
+    <span class="corner flip ${red}" aria-hidden="true">${index}</span>`;
 }
+
+/* ---------- Accesso ---------- */
 
 async function init() {
+  $("login-hand").innerHTML = SUITS
+    .map(s => `<div class="card">${corners("A", s)}${suitSvg(s)}</div>`).join("");
+
   if (!hasSupabase) {
-    toast("Configurazione mancante: controlla URL e chiave anonima di Supabase in config.js.");
+    show("login-view");
+    $("login-error").textContent = "Configurazione mancante: controlla URL e chiave di Supabase in config.js.";
     return;
   }
 
+  // Il callback non deve attendere altre chiamate a Supabase: bloccherebbe il client.
+  sb.auth.onAuthStateChange((_event, session) => {
+    setTimeout(() => (session ? acceptSession(session.user) : resetSession()), 0);
+  });
+}
+
+async function acceptSession(user) {
+  if (state.user?.id === user.id) return;
+  state.user = user;
+
+  const { data: profile, error } = await sb
+    .from("profiles").select("*").eq("id", user.id).maybeSingle();
+
+  if (error) {
+    state.user = null;
+    show("login-view");
+    $("login-error").textContent = `Accesso riuscito, ma il profilo non si legge: ${error.message}`;
+    return;
+  }
+
+  state.profile = profile;
   hide("login-view");
-  hide("pending-view");
+  $("session-area").innerHTML = `<span>${escapeHtml(user.email)}</span>
+    <button id="logout" class="ghost">Esci</button>`;
+  $("logout").onclick = () => sb.auth.signOut();
+
+  if (!profile?.approved) {
+    show("pending-view");
+    return;
+  }
+
+  document.querySelectorAll(".admin-only").forEach(el => el.classList.toggle("hidden", !isAdmin()));
   show("app-view");
-
-  if ($("session-area")) {
-    $("session-area").textContent = "Modalità sviluppo · accesso libero";
-  }
-
-  if ($("role-pill")) $("role-pill").textContent = "Sviluppo";
-  if ($("role-description")) {
-    $("role-description").textContent = "Modifiche abilitate per tutti.";
-  }
-
   await loadAll();
+}
+
+function resetSession() {
+  Object.assign(state, {
+    user: null, profile: null, players: [], tournaments: [], currentTournament: null, rounds: []
+  });
+  hide("app-view");
+  hide("pending-view");
+  closeTournament();
+  selectTab("tornei");
+  show("login-view");
+  $("session-area").innerHTML = "";
+}
+
+$("login-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("login-error").textContent = "";
+  if (!sb) return;
+  const { error } = await sb.auth.signInWithPassword({
+    email: $("login-email").value, password: $("login-password").value
+  });
+  if (error) {
+    $("login-error").textContent = error.message === "Invalid login credentials"
+      ? "Email o password non corrette." : error.message;
+  } else {
+    $("login-password").value = "";
+  }
+});
+
+/* ---------- Dati ---------- */
+
+/** Supabase restituisce al massimo 1000 righe per richiesta: qui si leggono tutte. */
+async function fetchAll(makeQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await makeQuery().range(rows.length, rows.length + 999);
+    if (error) return { data: null, error };
+    rows.push(...data);
+    if (data.length < 1000) return { data: rows, error: null };
+  }
 }
 
 async function loadAll() {
   const [p, t] = await Promise.all([
-    sb.from("players").select("*").order("name"),
-    sb.from("tournaments").select("*").order("created_at", { ascending: false })
+    fetchAll(() => sb.from("players").select("*").order("name").order("id")),
+    fetchAll(() => sb.from("tournaments").select("*").order("created_at", { ascending: false }).order("id"))
   ]);
 
   if (p.error || t.error) {
@@ -73,147 +162,269 @@ async function loadAll() {
     return;
   }
 
-  state.players = p.data || [];
-  state.tournaments = t.data || [];
-
+  state.players = p.data;
+  state.tournaments = t.data;
   renderPlayers();
   renderTournaments();
 }
 
+const toTable = m => ({ a: m.side_a_player_ids, b: m.side_b_player_ids });
+
+/** Tavoli già giocati negli altri tornei, per non ripetere gli stessi incontri. */
+async function loadHistory(exceptTournament) {
+  const { data, error } = await fetchAll(() => sb.from("matches")
+    .select("id,side_a_player_ids,side_b_player_ids,rounds(tournament_id)").order("id"));
+  if (error) throw error;
+  return data
+    .filter(m => m.rounds?.tournament_id !== exceptTournament)
+    .filter(m => m.side_a_player_ids?.length && m.side_a_player_ids.length === m.side_b_player_ids?.length)
+    .map(toTable);
+}
+
+/* ---------- Giocatori ---------- */
+
 function renderPlayers() {
-  const q = ($("player-search").value || "").toLowerCase();
+  const q = $("player-search").value.trim().toLowerCase();
   const list = state.players.filter(p => p.name.toLowerCase().includes(q));
 
-  $("player-count").textContent = `${state.players.length} giocatori`;
-
+  $("player-count").textContent = plural(state.players.length, "giocatore", "giocatori");
   $("player-list").innerHTML = list.length
     ? list.map(p => `
-      <div class="player-row">
+      <div class="row">
         <div>
-          <div class="player-name">${escapeHtml(p.name)}</div>
-          <div class="subline">${escapeHtml(p.note || "")}</div>
+          <strong>${escapeHtml(p.name)}</strong>
+          ${p.note ? `<div class="muted small">${escapeHtml(p.note)}</div>` : ""}
         </div>
-        <div>
-          <button class="small-btn" data-edit-player="${p.id}">Modifica</button>
-          <button class="small-btn danger" data-delete-player="${p.id}">×</button>
-        </div>
-      </div>
-    `).join("")
-    : `<div class="empty">Nessun giocatore presente.</div>`;
+        ${isAdmin() ? `<div class="row-actions">
+          <button class="secondary small" data-edit-player="${p.id}">Modifica</button>
+          <button class="secondary small danger" data-delete-player="${p.id}">Elimina</button>
+        </div>` : ""}
+      </div>`).join("")
+    : `<p class="empty">${state.players.length
+      ? "Nessun giocatore con questo nome."
+      : "L’anagrafica è vuota. Aggiungi i giocatori abituali: li ritroverai a ogni torneo."}</p>`;
 
   document.querySelectorAll("[data-edit-player]").forEach(b => {
-    b.onclick = () => editPlayer(b.dataset.editPlayer);
+    b.onclick = () => openPlayerDialog(state.players.find(p => p.id === b.dataset.editPlayer));
   });
-
   document.querySelectorAll("[data-delete-player]").forEach(b => {
     b.onclick = () => deletePlayer(b.dataset.deletePlayer);
   });
 }
 
-$("player-search").addEventListener("input", renderPlayers);
-
-$("add-player").onclick = () => {
-  state.editingPlayer = null;
-  $("player-dialog-title").textContent = "Nuovo giocatore";
-  $("p-name").value = "";
-  $("p-note").value = "";
-  $("player-dialog").showModal();
-};
-
-function editPlayer(id) {
-  const p = state.players.find(x => x.id === id);
-  if (!p) return;
-
-  state.editingPlayer = p;
-  $("player-dialog-title").textContent = "Modifica giocatore";
-  $("p-name").value = p.name;
-  $("p-note").value = p.note || "";
+function openPlayerDialog(player) {
+  state.editingPlayer = player || null;
+  $("player-dialog-title").textContent = player ? "Modifica giocatore" : "Nuovo giocatore";
+  $("p-name").value = player?.name || "";
+  $("p-note").value = player?.note || "";
   $("player-dialog").showModal();
 }
 
-$("player-form").addEventListener("submit", async e => {
-  e.preventDefault();
+const cleanName = s => s.trim().replace(/\s+/g, " ");
+const findByName = name => state.players.find(p => p.name.toLowerCase() === name.toLowerCase());
 
-  const payload = {
-    name: $("p-name").value.trim(),
-    note: $("p-note").value.trim()
-  };
-
-  const r = state.editingPlayer
-    ? await sb.from("players").update(payload).eq("id", state.editingPlayer.id)
-    : await sb.from("players").insert(payload);
-
-  if (r.error) {
-    toast(r.error.message);
+async function deletePlayer(id) {
+  if (state.tournaments.some(t => t.draw_order?.includes(id))) {
+    toast(`${playerName(id)} ha già giocato un torneo e non si può eliminare.`);
     return;
   }
+  if (!confirm(`Eliminare ${playerName(id)} dall’anagrafica?`)) return;
+  const { error } = await sb.from("players").delete().eq("id", id);
+  if (error) return toast(error.message);
+  await loadAll();
+  toast("Giocatore eliminato");
+}
+
+$("player-search").addEventListener("input", renderPlayers);
+$("add-player").onclick = () => openPlayerDialog();
+
+onSubmit("player-form", async () => {
+  const payload = { name: cleanName($("p-name").value), note: $("p-note").value.trim() };
+  if (!payload.name) return toast("Scrivi nome e cognome.");
+  const twin = findByName(payload.name);
+  if (twin && twin.id !== state.editingPlayer?.id) return toast(`${twin.name} è già in anagrafica.`);
+
+  const { error } = state.editingPlayer
+    ? await sb.from("players").update(payload).eq("id", state.editingPlayer.id)
+    : await sb.from("players").insert(payload);
+  if (error) return toast(error.message);
 
   $("player-dialog").close();
   await loadAll();
   toast("Giocatore salvato");
 });
 
-async function deletePlayer(id) {
-  if (!confirm("Eliminare questo giocatore dall’anagrafica?")) return;
+/* ---------- Nuovo torneo ---------- */
 
-  const { error } = await sb.from("players").delete().eq("id", id);
+const isFixed = () => document.querySelector("[name=t-pairs]:checked").value === "fixed";
 
-  if (error) {
-    toast(error.message);
-  } else {
-    await loadAll();
-    toast("Giocatore eliminato");
+$("new-tournament").onclick = async () => {
+  try {
+    state.draft = { picked: [], history: await loadHistory() };
+  } catch (error) {
+    return toast(error.message);
   }
-}
-
-$("new-tournament").onclick = () => {
-  $("t-name").value = "";
-  $("t-date").value = new Date().toISOString().slice(0, 10);
+  $("tournament-form").reset();
+  const today = new Date();
+  $("t-date").value = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
+    .map(n => String(n).padStart(2, "0")).join("-");
+  renderDraft();
   $("tournament-dialog").showModal();
 };
 
-$("tournament-form").addEventListener("submit", async e => {
-  e.preventDefault();
+function renderDraft() {
+  const { picked } = state.draft;
+  const typed = cleanName($("t-search").value);
+  const list = state.players.filter(p => p.name.toLowerCase().includes(typed.toLowerCase()));
 
-  const payload = {
-    name: $("t-name").value.trim(),
-    mode: $("t-mode").value,
-    hands: Number($("t-hands").value),
-    event_date: $("t-date").value || null,
-    status: "open"
-  };
+  $("t-picker").innerHTML = list.map(p => `
+    <label class="picker-item">
+      <input type="checkbox" value="${p.id}" ${picked.includes(p.id) ? "checked" : ""}>
+      ${escapeHtml(p.name)}
+    </label>`).join("") || `<p class="muted">${typed
+      ? "Non è in anagrafica: aggiungilo con il pulsante qui sopra."
+      : "Scrivi nome e cognome qui sopra per aggiungere il primo giocatore."}</p>`;
 
-  const { data, error } = await sb
-    .from("tournaments")
-    .insert(payload)
-    .select()
-    .single();
+  $("t-picker").querySelectorAll("input").forEach(box => {
+    box.onchange = () => {
+      state.draft.picked = box.checked ? [...picked, box.value] : picked.filter(id => id !== box.value);
+      renderDraft();
+      $("t-picker").querySelector(`[value="${box.value}"]`)?.focus();
+    };
+  });
 
-  if (error) {
-    toast(error.message);
-    return;
+  $("t-quick-add").classList.toggle("hidden", !typed || !!findByName(typed));
+  $("t-quick-add").textContent = `Aggiungi ${typed}`;
+
+  renderCouples();
+  renderSummary();
+}
+
+function renderCouples() {
+  const { picked } = state.draft;
+  $("t-couples").classList.toggle("hidden", !isFixed() || picked.length < 2);
+
+  const select = slot => `
+    <select data-slot="${slot}" aria-label="Coppia ${Math.floor(slot / 2) + 1}, giocatore ${slot % 2 + 1}">
+      ${picked[slot] ? "" : "<option selected>Manca un giocatore</option>"}
+      ${picked.map(id => `<option value="${id}" ${id === picked[slot] ? "selected" : ""}>${escapeHtml(playerName(id))}</option>`).join("")}
+    </select>`;
+
+  const rows = [];
+  for (let i = 0; i < picked.length; i += 2) {
+    rows.push(`<div class="couple"><b>${i / 2 + 1}</b>${select(i)}${select(i + 1)}</div>`);
   }
+  $("t-couple-list").innerHTML = rows.join("");
+
+  // Scegliere un giocatore lo scambia di posto con chi occupava quella casella.
+  $("t-couple-list").querySelectorAll("select").forEach(el => {
+    el.onchange = () => {
+      const to = Number(el.dataset.slot);
+      const from = picked.indexOf(el.value);
+      if (from < 0 || to >= picked.length) return renderCouples();
+      [picked[to], picked[from]] = [picked[from], picked[to]];
+      renderCouples();
+      $("t-couple-list").querySelector(`[data-slot="${to}"]`).focus();
+    };
+  });
+}
+
+function renderSummary() {
+  const n = state.draft.picked.length;
+  const rounds = Number($("t-rounds").value);
+  const valid = n >= 4 && n % 2 === 0;
+  let text;
+
+  if (n < 4) text = `${plural(n, "giocatore scelto", "giocatori scelti")}: ne servono almeno 4.`;
+  else if (n % 2) text = `${n} giocatori: sono dispari, aggiungine o togline uno.`;
+  else {
+    text = `${n} giocatori: ${plural(Math.floor(n / 4), "tavolo da quattro", "tavoli da quattro")}`
+      + (n % 4 ? " e un tavolo zoppo, uno contro uno." : ".");
+    const limit = Sorteggio.maxRounds(n, isFixed());
+    if (rounds > limit) {
+      text += ` Dopo ${plural(limit, "turno", "turni")} ${isFixed()
+        ? "alcune coppie si affronteranno di nuovo" : "alcuni compagni si ripeteranno"}.`;
+    }
+  }
+  $("t-summary").textContent = text;
+  $("t-submit").disabled = !valid;
+}
+
+$("t-search").addEventListener("input", renderDraft);
+$("t-search").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (!$("t-quick-add").classList.contains("hidden")) $("t-quick-add").click();
+});
+$("t-rounds").addEventListener("input", renderSummary);
+document.querySelectorAll("[name=t-pairs]").forEach(r => r.addEventListener("change", renderDraft));
+
+$("t-quick-add").onclick = async () => {
+  const button = $("t-quick-add");
+  const name = cleanName($("t-search").value);
+  if (!name || findByName(name) || button.disabled) return;
+  button.disabled = true;
+  const { data, error } = await sb.from("players").insert({ name, note: "" }).select().single();
+  button.disabled = false;
+  if (error) return toast(error.message);
+  state.players = [...state.players, data].sort((a, b) => a.name.localeCompare(b.name, "it"));
+  state.draft.picked.push(data.id);
+  $("t-search").value = "";
+  renderPlayers();
+  renderDraft();
+  $("t-search").focus();
+};
+
+$("t-draw-pairs").onclick = () => {
+  state.draft.picked = Sorteggio.drawPairs(state.draft.picked, state.draft.history);
+  renderCouples();
+};
+
+onSubmit("tournament-form", async () => {
+  const { picked, history } = state.draft;
+  const fixed = isFixed();
+  const { order, rounds } = Sorteggio.drawTournament({
+    players: picked, fixed, rounds: Number($("t-rounds").value), history
+  });
+
+  const { data: id, error } = await sb.rpc("burraco_create_tournament", {
+    p_name: $("t-name").value.trim(),
+    p_date: $("t-date").value || null,
+    p_hands: Number($("t-hands").value),
+    p_fixed: fixed,
+    p_order: order,
+    p_rounds: rounds
+  });
+  if (error) return toast(error.message);
 
   $("tournament-dialog").close();
   await loadAll();
-  openTournament(data.id);
-  toast("Torneo creato");
+  await openTournament(id);
+  toast("Tavoli sorteggiati");
 });
+
+/* ---------- Tornei ---------- */
+
+function pairsLabel(t) {
+  if (t.mode !== "pairs") return "Uno contro uno";
+  return t.fixed_pairs ? "Coppie fisse" : "Coppie variabili";
+}
 
 function renderTournaments() {
   $("tournament-list").innerHTML = state.tournaments.length
-    ? state.tournaments.map(t => `
-      <article class="tournament-card" data-open-tournament="${t.id}">
-        <p class="eyebrow">${t.mode === "pairs" ? "TORNEO A COPPIE" : "TORNEO INDIVIDUALE"}</p>
-        <h3>${escapeHtml(t.name)}</h3>
-        <div class="card-meta">
-          <span>${t.event_date || "Data da definire"}</span>
-          <span>${t.hands} smazzate</span>
-          <span class="status">${escapeHtml(t.status)}</span>
-        </div>
-      </article>
-    `).join("")
-    : `<div class="empty">Non ci sono ancora tornei. Crea il primo torneo con il pulsante in alto.</div>`;
+    ? state.tournaments.map((t, i) => `
+      <button class="card tournament-card" data-open-tournament="${t.id}">
+        ${corners(t.event_date ? Number(t.event_date.slice(8, 10)) : "?", SUITS[i % 4])}
+        <span class="card-body">
+          <strong>${escapeHtml(t.name)}</strong>
+          <span>${formatDate(t.event_date)}</span>
+          <span>${t.draw_order ? `${t.draw_order.length} giocatori, ` : ""}${t.hands} mani</span>
+          <span>${pairsLabel(t)}</span>
+        </span>
+      </button>`).join("")
+    : `<p class="empty on-felt">${isAdmin()
+      ? "Nessun torneo ancora. Premi «Nuovo torneo», scegli i giocatori e i tavoli si sorteggiano da soli."
+      : "Nessun torneo ancora."}</p>`;
 
   document.querySelectorAll("[data-open-tournament]").forEach(el => {
     el.onclick = () => openTournament(el.dataset.openTournament);
@@ -224,392 +435,314 @@ async function openTournament(id) {
   const t = state.tournaments.find(x => x.id === id);
   if (!t) return;
 
+  const { data, error } = await sb.from("rounds")
+    .select("*,matches(*,match_scores(*))").eq("tournament_id", id).order("round_no");
+  if (error) return toast(error.message);
+
   state.currentTournament = t;
-
-  const { data: rounds, error } = await sb
-    .from("rounds")
-    .select("*,matches(*,match_scores(*))")
-    .eq("tournament_id", id)
-    .order("round_no");
-
-  if (error) {
-    toast(error.message);
-    return;
-  }
-
-  hide("tournament-list");
+  state.rounds = data;
+  state.rounds.forEach(r => r.matches.sort((a, b) => a.table_no - b.table_no));
+  hide("tournament-index");
   show("tournament-detail");
-  renderTournamentDetail(rounds || []);
+  renderTournamentDetail();
 }
 
-function renderTournamentDetail(rounds) {
+function closeTournament() {
+  state.currentTournament = null;
+  show("tournament-index");
+  hide("tournament-detail");
+}
+
+const scoreOf = (m, side) => (m.match_scores || []).find(s => s.side_key === side);
+const isPlayed = m => !!(scoreOf(m, "A") && scoreOf(m, "B"));
+const isLame = m => state.currentTournament.mode === "pairs" && m.side_a_player_ids?.length === 1;
+
+function renderTournamentDetail() {
   const t = state.currentTournament;
 
   $("tournament-detail").innerHTML = `
-    <div class="detail-head">
+    <button id="back-tournaments" class="ghost no-print">Tutti i tornei</button>
+    <div class="section-head">
       <div>
-        <button id="back-tournaments" class="small-btn no-print">← Torna ai tornei</button>
-        <p class="eyebrow" style="margin-top:15px">
-          ${t.mode === "pairs" ? "COPPIE · 2 CONTRO 2" : "INDIVIDUALE · 1 CONTRO 1"}
-        </p>
-        <h2>${escapeHtml(t.name)}</h2>
-        <p class="muted">${t.hands} smazzate · ${t.event_date || "Data non indicata"}</p>
+        <h1>${escapeHtml(t.name)}</h1>
+        <p>${formatDate(t.event_date)}. ${pairsLabel(t)}, ${t.hands} mani per turno.</p>
       </div>
-      <div class="detail-actions no-print">
-        <button id="new-round" class="primary">＋ Nuovo turno</button>
-        <button id="print-tournament" class="secondary">Stampa</button>
+      <div class="head-actions no-print">
+        ${isAdmin() ? `<button id="new-round" class="primary">Aggiungi un turno</button>` : ""}
+        <button id="print-tournament" class="on-felt-btn">Stampa classifica e turni</button>
+        ${isAdmin() ? `<button id="delete-tournament" class="on-felt-btn">Elimina torneo</button>` : ""}
       </div>
     </div>
+    <div class="detail-grid">
+      <div>${state.rounds.map(renderRound).join("") || `<p class="empty on-felt">Nessun turno.</p>`}</div>
+      <aside class="sheet ranking-sheet"><h2>Classifica</h2>${renderRanking()}</aside>
+    </div>`;
 
-    <div class="panel" style="margin-bottom:18px">
-      <h3>Classifica</h3>
-      ${renderRanking(rounds)}
-    </div>
-
-    <h3>Turni e tavoli</h3>
-    ${rounds.length
-      ? rounds.map(r => renderRound(r, t)).join("")
-      : '<div class="empty">Nessun turno creato. Aggiungi i partecipanti per generare il primo turno.</div>'}
-  `;
-
-  $("back-tournaments").onclick = () => {
-    show("tournament-list");
-    hide("tournament-detail");
-    state.currentTournament = null;
-  };
-
+  $("back-tournaments").onclick = closeTournament;
   $("print-tournament").onclick = () => window.print();
-  $("new-round").onclick = openRoundDialog;
-
+  if (isAdmin()) {
+    $("new-round").onclick = addRound;
+    $("delete-tournament").onclick = deleteTournament;
+  }
   document.querySelectorAll("[data-score-match]").forEach(b => {
     b.onclick = () => openScoreDialog(b.dataset.scoreMatch);
   });
+  document.querySelectorAll("[data-print-round]").forEach(b => {
+    b.onclick = () => printScoreSheets(state.rounds.find(r => r.id === b.dataset.printRound));
+  });
 }
 
-function renderRanking(rounds) {
-  const sums = {};
-
-  for (const r of rounds) {
-    for (const m of (r.matches || [])) {
-      for (const s of (m.match_scores || [])) {
-        const key = s.side_key;
-        sums[key] ??= { name: s.side_label, mp: 0, vp: 0 };
-        sums[key].mp += s.match_points || 0;
-        sums[key].vp += s.victory_points || 0;
-      }
-    }
+function renderRanking() {
+  const matches = state.rounds.flatMap(r => r.matches);
+  if (!matches.some(isPlayed)) {
+    return `<p class="muted">Compare con il primo risultato. I victory points vanno a ogni singolo giocatore.</p>`;
   }
-
-  const rows = Object.values(sums).sort(
-    (a, b) => b.vp - a.vp || b.mp - a.mp
-  );
-
-  return rows.length
-    ? `
-      <table class="ranking">
-        <thead>
-          <tr><th>Pos.</th><th>Concorrente</th><th>MP</th><th>VP</th></tr>
-        </thead>
-        <tbody>
-          ${rows.map((x, i) => `
-            <tr>
-              <td>${i + 1}</td>
-              <td>${escapeHtml(x.name)}</td>
-              <td>${x.mp}</td>
-              <td><strong>${x.vp}</strong></td>
-            </tr>
-          `).join("")}
-        </tbody>
-      </table>
-    `
-    : '<p class="muted">La classifica comparirà dopo il primo risultato.</p>';
+  const rows = Punteggi.ranking(state.currentTournament.draw_order || [], matches);
+  return `<table class="ranking">
+    <thead><tr><th>Pos.</th><th>Giocatore</th><th>Vinte</th><th>Punti</th><th>VP</th></tr></thead>
+    <tbody>${rows.map(r => `<tr>
+      <td><b class="rank">${r.position}</b></td>
+      <td>${escapeHtml(playerName(r.id))}</td>
+      <td>${r.won} su ${r.played}</td>
+      <td>${r.mp}</td>
+      <td><b class="rank">${r.vp}</b></td>
+    </tr>`).join("")}</tbody>
+  </table>`;
 }
 
-function renderRound(r, t) {
-  const matches = (r.matches || []).map(m => {
-    const a = (m.match_scores || []).find(s => s.side_key === "A");
-    const b = (m.match_scores || []).find(s => s.side_key === "B");
-
-    return `
-      <div class="match-card">
-        <div class="match-title">Tavolo ${m.table_no}</div>
-        <div class="match-sides">
-          <div class="match-side">${escapeHtml(m.side_a_label)}</div>
-          <div class="match-score">${a ? `${a.match_points} · ${b?.match_points ?? "—"}` : "VS"}</div>
-          <div class="match-side" style="text-align:right">${escapeHtml(m.side_b_label)}</div>
-        </div>
-        <div class="match-footer">
-          <span>${a ? `VP ${a.victory_points} – ${b?.victory_points ?? "—"}` : "Risultato da inserire"}</span>
-          <button class="small-btn" data-score-match="${m.id}">${a ? "Modifica" : "Inserisci score"}</button>
-        </div>
-      </div>
-    `;
-  }).join("");
-
-  return `
-    <article class="round-card">
-      <div class="round-title">
-        <h3>Turno ${r.round_no}</h3>
-        <span class="status">${matches ? `${(r.matches || []).length} tavoli` : ""}</span>
-      </div>
-      <div class="match-grid">${matches}</div>
-      ${r.rest_names?.length
-        ? `<p class="subline" style="margin-top:12px">Riposo: ${escapeHtml(r.rest_names.join(", "))}</p>`
-        : ""}
-    </article>
-  `;
-}
-
-function openRoundDialog() {
-  $("round-player-picker").innerHTML = state.players.map(p => `
-    <label class="picker-item">
-      <input type="checkbox" value="${p.id}" checked>
-      ${escapeHtml(p.name)}
-    </label>
-  `).join("");
-
-  $("round-dialog").showModal();
-}
-
-$("round-form").addEventListener("submit", async e => {
-  e.preventDefault();
-
-  const ids = [...$("round-player-picker").querySelectorAll("input:checked")]
-    .map(x => x.value);
-
-  const required = state.currentTournament.mode === "pairs" ? 4 : 2;
-
-  if (ids.length < required) {
-    toast(`Servono almeno ${required} giocatori.`);
-    return;
-  }
-
-  const { data: existing } = await sb
-    .from("rounds")
-    .select("round_no")
-    .eq("tournament_id", state.currentTournament.id)
-    .order("round_no", { ascending: false })
-    .limit(1);
-
-  const roundNo = (existing?.[0]?.round_no || 0) + 1;
-
-  const { data: round, error } = await sb
-    .from("rounds")
-    .insert({
-      tournament_id: state.currentTournament.id,
-      round_no: roundNo
-    })
-    .select()
-    .single();
-
-  if (error) {
-    toast(error.message);
-    return;
-  }
-
-  const shuffled = [...ids].sort(() => Math.random() - 0.5);
-  const groupSize = state.currentTournament.mode === "pairs" ? 4 : 2;
-  const complete = shuffled.length - (shuffled.length % groupSize);
-  const matches = [];
-  const rest = shuffled.slice(complete);
-
-  for (let i = 0; i < complete; i += groupSize) {
-    const names = shuffled.slice(i, i + groupSize).map(
-      id => state.players.find(p => p.id === id)?.name || ""
-    );
-
-    let a, b;
-
-    if (groupSize === 4) {
-      a = `${names[0]} / ${names[1]}`;
-      b = `${names[2]} / ${names[3]}`;
-    } else {
-      a = names[0];
-      b = names[1];
-    }
-
-    matches.push({
-      round_id: round.id,
-      table_no: matches.length + 1,
-      side_a_label: a,
-      side_b_label: b,
-      side_a_player_ids: shuffled.slice(i, i + groupSize / 2),
-      side_b_player_ids: shuffled.slice(i + groupSize / 2, i + groupSize)
-    });
-  }
-
-  if (matches.length) {
-    const { error: me } = await sb.from("matches").insert(matches);
-    if (me) {
-      toast(me.message);
-      return;
-    }
-  }
-
-  if (rest.length) {
-    await sb.from("rounds")
-      .update({
-        rest_names: rest.map(id => state.players.find(p => p.id === id)?.name || "")
-      })
-      .eq("id", round.id);
-  }
-
-  $("round-dialog").close();
-  await openTournament(state.currentTournament.id);
-  toast("Turno generato");
-});
-
-function scoreTable(hands, delta) {
-  const abs = Math.abs(delta);
-
-  const ranges = hands === 3
-    ? [[50,10],[150,11],[250,12],[350,13],[500,14],[650,15],[800,16],[1000,17],[1250,18],[1500,19],[Infinity,20]]
-    : [[100,10],[300,11],[500,12],[700,13],[900,14],[1100,15],[1300,16],[1500,17],[1700,18],[2000,19],[Infinity,20]];
-
-  const points = (ranges.find(r => abs <= r[0]) || ranges[ranges.length - 1])[1];
-
-  return delta >= 0
-    ? [points, 20 - points]
-    : [20 - points, points];
-}
-
-async function openScoreDialog(matchId) {
-  const { data: m, error } = await sb
-    .from("matches")
-    .select("*,rounds(tournament_id)")
-    .eq("id", matchId)
-    .single();
-
-  if (error) {
-    toast(error.message);
-    return;
-  }
-
-  state.currentMatch = m;
-
-  $("score-match-label").textContent =
-    `Tavolo ${m.table_no} · ${m.side_a_label} contro ${m.side_b_label}`;
-
-  const t = state.currentTournament;
-
-  $("score-inputs").innerHTML = `
-    <div class="score-line">
-      <label>${escapeHtml(m.side_a_label)}
-        <input id="score-a" type="number" step="1" value="0" required>
-      </label>
-      <label>Match Points
-        <input id="score-a-total" type="number" value="0" disabled>
-      </label>
+function renderRound(r) {
+  const done = r.matches.filter(isPlayed).length;
+  return `<section class="round">
+    <div class="round-head">
+      <h2>Turno ${r.round_no}</h2>
+      <span>${done === r.matches.length ? "Concluso" : `${done} di ${plural(r.matches.length, "tavolo concluso", "tavoli conclusi")}`}</span>
+      <button class="on-felt-btn no-print" data-print-round="${r.id}">Stampa segnapunti</button>
     </div>
-    <div class="score-line">
-      <label>${escapeHtml(m.side_b_label)}
-        <input id="score-b" type="number" step="1" value="0" required>
-      </label>
-      <label>Match Points
-        <input id="score-b-total" type="number" value="0" disabled>
-      </label>
-    </div>
-    <p class="subline">
-      Inserisci il totale MP di ciascun lato al termine della partita.
-      I VP vengono calcolati automaticamente in base alla differenza.
-    </p>
-    <div id="score-preview" class="notice">
-      Differenza: 0 · Victory Points: 10 – 10
-    </div>
-  `;
+    <div class="match-grid">${r.matches.map(renderMatch).join("")}</div>
+  </section>`;
+}
 
-  const { data: old } = await sb
-    .from("match_scores")
-    .select("*")
-    .eq("match_id", matchId);
-
-  if (old?.length) {
-    $("score-a").value = old.find(x => x.side_key === "A")?.match_points || 0;
-    $("score-b").value = old.find(x => x.side_key === "B")?.match_points || 0;
-  }
-
-  const preview = () => {
-    const a = Number($("score-a").value) || 0;
-    const b = Number($("score-b").value) || 0;
-    const vp = scoreTable(t.hands, a - b);
-
-    $("score-a-total").value = a;
-    $("score-b-total").value = b;
-    $("score-preview").textContent =
-      `Differenza: ${Math.abs(a - b)} · Victory Points: ${vp[0]} – ${vp[1]}`;
+function renderMatch(m) {
+  const played = isPlayed(m);
+  const lame = isLame(m);
+  const side = (ids, label, mine, other) => {
+    const won = played && mine.match_points > other.match_points;
+    const names = ids?.length ? ids.map(playerName) : [label];
+    return `<div class="side ${won ? "won" : ""}">
+      <div>${names.map(n => `<div>${escapeHtml(n)}</div>`).join("")}</div>
+      ${played ? `<div class="side-score">
+        <b>${mine.victory_points}</b><span>${won ? "Vince con " : ""}${mine.match_points} punti</span></div>` : ""}
+    </div>`;
   };
+  const a = scoreOf(m, "A");
+  const b = scoreOf(m, "B");
 
-  $("score-a").oninput = preview;
-  $("score-b").oninput = preview;
-  preview();
+  return `<article class="card match ${lame ? "lame" : ""}">
+    ${lame ? corners("Jolly") : corners(m.table_no, SUITS[(m.table_no - 1) % 4])}
+    <h3>Tavolo ${m.table_no}${lame ? ", zoppo" : ""}</h3>
+    ${side(m.side_a_player_ids, m.side_a_label, a, b)}
+    <div class="versus">contro</div>
+    ${side(m.side_b_player_ids, m.side_b_label, b, a)}
+    ${isAdmin() ? `<button class="secondary small no-print" data-score-match="${m.id}">
+      ${played ? "Correggi risultato" : "Inserisci risultato"}</button>`
+      : played ? "" : `<p class="muted small">In attesa del risultato</p>`}
+  </article>`;
+}
 
+async function addRound() {
+  const t = state.currentTournament;
+  if (!t.draw_order) return toast(DRAW_ORDER_MISSING);
+  const limit = Sorteggio.maxRounds(t.draw_order.length, t.fixed_pairs);
+  if (state.rounds.length >= limit && !confirm(
+    `Con questi giocatori dopo ${plural(limit, "turno", "turni")} gli incontri si ripetono. Aggiungere comunque il turno?`)) return;
+
+  $("new-round").disabled = true;
+  try {
+    const tables = Sorteggio.drawExtraRound({
+      order: t.draw_order,
+      fixed: t.fixed_pairs,
+      drawn: state.rounds.map(r => r.matches.map(toTable)),
+      history: await loadHistory(t.id)
+    });
+    const { error } = await sb.rpc("burraco_add_round", {
+      p_tournament: t.id,
+      p_round_no: Math.max(0, ...state.rounds.map(r => r.round_no)) + 1,
+      p_tables: tables
+    });
+    if (error) throw error;
+    await openTournament(t.id);
+    toast("Turno sorteggiato");
+  } catch (error) {
+    $("new-round").disabled = false;
+    toast(error.message);
+  }
+}
+
+async function deleteTournament() {
+  const t = state.currentTournament;
+  if (!confirm(`Eliminare «${t.name}» con tutti i turni e i risultati? Non si può annullare.`)) return;
+  const { error } = await sb.from("tournaments").delete().eq("id", t.id);
+  if (error) return toast(error.message);
+  closeTournament();
+  await loadAll();
+  toast("Torneo eliminato");
+}
+
+/* ---------- Risultati ---------- */
+
+function openScoreDialog(matchId) {
+  const m = state.rounds.flatMap(r => r.matches).find(x => x.id === matchId);
+  if (!m) return;
+  state.currentMatch = m;
+  $("score-title").textContent = `Risultato del tavolo ${m.table_no}`;
+  $("score-a-label").textContent = m.side_a_label;
+  $("score-b-label").textContent = m.side_b_label;
+  $("score-a").value = scoreOf(m, "A")?.match_points ?? "";
+  $("score-b").value = scoreOf(m, "B")?.match_points ?? "";
+  previewScore();
   $("score-dialog").showModal();
 }
 
-$("score-form").addEventListener("submit", async e => {
-  e.preventDefault();
-
-  if (!state.currentMatch) return;
-
-  const m = state.currentMatch;
-  const t = state.currentTournament;
+function readScore() {
+  if ($("score-a").value === "" || $("score-b").value === "") return null;
   const a = Number($("score-a").value);
   const b = Number($("score-b").value);
+  return { a, b, vp: Punteggi.victoryPoints(state.currentTournament.hands, a - b) };
+}
 
-  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0) {
-    toast("Inserisci punteggi MP validi.");
-    return;
-  }
+function previewScore() {
+  const s = readScore();
+  $("score-preview").textContent = s
+    ? `Differenza ${Math.abs(s.a - s.b)}: victory points ${s.vp[0]} a ${s.vp[1]}.`
+    : "Inserisci i due punteggi per vedere i victory points.";
+}
 
-  const vp = scoreTable(t.hands, a - b);
+$("score-a").addEventListener("input", previewScore);
+$("score-b").addEventListener("input", previewScore);
 
-  const payload = [
-    {
-      match_id: m.id,
-      side_key: "A",
-      side_label: m.side_a_label,
-      match_points: a,
-      victory_points: vp[0]
-    },
-    {
-      match_id: m.id,
-      side_key: "B",
-      side_label: m.side_b_label,
-      match_points: b,
-      victory_points: vp[1]
-    }
-  ];
-
-  const { error } = await sb
-    .from("match_scores")
-    .upsert(payload, { onConflict: "match_id,side_key" });
-
-  if (error) {
-    toast(error.message);
-    return;
-  }
-
+onSubmit("score-form", async () => {
+  const m = state.currentMatch;
+  const s = readScore();
+  const { error } = await sb.from("match_scores").upsert([
+    { match_id: m.id, side_key: "A", side_label: m.side_a_label, match_points: s.a, victory_points: s.vp[0] },
+    { match_id: m.id, side_key: "B", side_label: m.side_b_label, match_points: s.b, victory_points: s.vp[1] }
+  ], { onConflict: "match_id,side_key" });
+  if (error) return toast(error.message);
   $("score-dialog").close();
-  await openTournament(t.id);
+  await openTournament(state.currentTournament.id);
   toast("Risultato salvato");
 });
 
-document.querySelectorAll(".tab").forEach(b => {
-  b.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(x => {
-      x.classList.toggle("active", x === b);
-    });
+/* ---------- Segnapunti da stampare: tre per foglio A4 orizzontale ---------- */
 
-    document.querySelectorAll(".tab-panel").forEach(x => {
-      x.classList.add("hidden");
-    });
+function scoreSheet(round, m) {
+  const { hands } = state.currentTournament;
+  const lame = m.side_a_player_ids?.length === 1;
+  const names = [m.side_a_player_ids || [], m.side_b_player_ids || []].map(ids => ids.map(playerName));
+  const cell = (side, i) => `<td class="name">${escapeHtml(names[side][i] || "")}</td>`;
+  const blank = "<td></td><td></td>";
 
-    show(`tab-${b.dataset.tab}`);
+  const handRows = Array.from({ length: hands }, (_, i) => `
+    <tr class="dotted"><td>mano ${i + 1}</td><td>Base</td>${blank}</tr>
+    <tr class="dotted"><td></td><td>Punti</td>${blank}</tr>
+    <tr class="total"><td></td><td>Totale</td>${blank}</tr>`).join("");
+
+  return `<section class="score-sheet hands-${hands}">
+    <h2>Segnapunti ufficiale Burraco</h2>
+    <table class="sheet-main">
+      <colgroup><col style="width:18%"><col style="width:17%"><col><col></colgroup>
+      <tr class="heads"><td></td><td></td><td>${lame ? "Giocatore" : "Coppia"}</td><td>${lame ? "Giocatore" : "Coppia"}</td></tr>
+      <tr class="names"><td>Turno</td><td>n. <b>${round.round_no}</b></td>${cell(0, 0)}${cell(1, 0)}</tr>
+      <tr class="names last"><td>Tavolo</td><td>n. <b>${m.table_no}</b></td>${cell(0, 1)}${cell(1, 1)}</tr>
+      ${handRows}
+      <tr class="dotted"><td colspan="2" class="right"><i>somme da sottrarre</i></td>${blank}</tr>
+      <tr class="total"><td colspan="2">Differenze (+/-)</td>${blank}</tr>
+      <tr class="vp"><td colspan="2" class="right">Victory Points</td>${blank}</tr>
+    </table>
+    <h2>Victory points</h2>
+    <table class="sheet-vp">
+      <tr><td colspan="2">Differenze</td><td rowspan="2">Victory point</td></tr>
+      <tr class="shade"><td>da</td><td>a</td></tr>
+      ${Punteggi.victoryRows(hands).map((r, i) => `<tr class="${i % 2 ? "shade" : ""}">
+        <td>${r.from}</td><td>${r.to}</td><td><b>${r.vp}</b></td></tr>`).join("")}
+    </table>
+  </section>`;
+}
+
+function printScoreSheets(round) {
+  const pages = [];
+  for (let i = 0; i < round.matches.length; i += 3) {
+    pages.push(`<div class="sheet-page">
+      ${round.matches.slice(i, i + 3).map(m => scoreSheet(round, m)).join("")}</div>`);
+  }
+  $("print-area").innerHTML = pages.join("");
+
+  // Solo per questa stampa: foglio orizzontale e resto della pagina nascosto.
+  const page = document.createElement("style");
+  page.textContent = "@page { size: A4 landscape; margin: 8mm }";
+  document.head.append(page);
+  document.body.classList.add("printing-sheets");
+  window.addEventListener("afterprint", () => {
+    page.remove();
+    document.body.classList.remove("printing-sheets");
+    $("print-area").innerHTML = "";
+  }, { once: true });
+  window.print();
+}
+
+/* ---------- Utenti ---------- */
+
+async function loadUsers() {
+  const { data, error } = await sb.from("profiles")
+    .select("id,email,role,approved,created_at").order("created_at");
+  if (error) return toast(error.message);
+
+  $("user-list").innerHTML = data.map(u => `
+    <div class="row">
+      <div>
+        <strong>${escapeHtml(u.email || "Account")}</strong>
+        <div class="muted small">${u.role === "admin" ? "Amministratore" : "Consultazione"}, ${u.approved ? "abilitato" : "in attesa"}</div>
+      </div>
+      ${u.id === state.user.id ? "" : `<button class="secondary small" data-toggle-user="${u.id}" data-approved="${u.approved}">
+        ${u.approved ? "Sospendi" : "Abilita"}</button>`}
+    </div>`).join("");
+
+  document.querySelectorAll("[data-toggle-user]").forEach(b => {
+    b.onclick = async () => {
+      const { error: e } = await sb.from("profiles")
+        .update({ approved: b.dataset.approved !== "true" }).eq("id", b.dataset.toggleUser);
+      if (e) toast(e.message);
+      else loadUsers();
+    };
   });
-});
+}
 
-document.querySelectorAll("[data-close]").forEach(b => {
-  b.onclick = () => $(b.dataset.close).close();
-});
+/* ---------- Interfaccia ---------- */
+
+/** Invio di un modulo: un solo invio alla volta, errori mostrati a schermo. */
+function onSubmit(formId, save) {
+  $(formId).addEventListener("submit", async e => {
+    e.preventDefault();
+    const button = $(formId).querySelector("[type=submit]");
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await save();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function selectTab(name) {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".tab-panel").forEach(x => x.classList.toggle("hidden", x.id !== `tab-${name}`));
+  if (name === "utenti") loadUsers();
+}
+
+document.querySelectorAll(".tab").forEach(b => { b.onclick = () => selectTab(b.dataset.tab); });
+document.querySelectorAll("[data-close]").forEach(b => { b.onclick = () => $(b.dataset.close).close(); });
 
 init();
